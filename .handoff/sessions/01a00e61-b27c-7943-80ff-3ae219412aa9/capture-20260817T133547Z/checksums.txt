@@ -1,0 +1,5 @@
+9e7ad54bf0f35095fb9e722e46ad41f392adadfbc1d44762e565a0d7eee216ec  .handoff/sessions/01a00e61-b27c-7943-80ff-3ae219412aa9/capture-20260817T000000Z/raw-session.jsonl
+ef9dd6d08d63f700cee69e68acfb0ff814895f877f2cb11f2ee952456af9b62f  .handoff/sessions/01a00e61-b27c-7943-80ff-3ae219412aa9/capture-20260817T000000Z/response-items.jsonl
+077093d3c85e1c57ac3c7a55f6a248781b9a8b9632e94d884da6f9de8a9e031a  .handoff/sessions/01a00e61-b27c-7943-80ff-3ae219412aa9/capture-20260817T000000Z/rollout-summary.json
+e4d59a6d13a98c971d5e515bddcc44fb3d159a6e3b321c3951aec1057daa405d  .handoff/sessions/01a00e61-b27c-7943-80ff-3ae219412aa9/capture-20260817T000000Z/git-status.txt
+68ec8a6586bbc486826f25ba6e9b71efd98b86eb8dfb5286afb08b52f16281e4  .handoff/sessions/01a00e61-b27c-7943-80ff-3ae219412aa9/capture-20260817T000000Z/git-head.txt

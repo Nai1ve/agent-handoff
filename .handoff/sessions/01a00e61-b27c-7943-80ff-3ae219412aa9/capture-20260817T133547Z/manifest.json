@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "capture_id": "capture-20260817T133547Z",
+  "source": {
+    "agent": "codex",
+    "originator": "Codex Desktop",
+    "thread_id": "01a00e61-b27c-7943-80ff-3ae219412aa9",
+    "session_id": "01a00e61-b27c-7943-80ff-3ae219412aa9",
+    "cli_version": "0.148.0-alpha.9",
+    "transcript_path": "/Users/naive/.codex/sessions/2026/08/17/rollout-2026-08-17T14-21-18-01a00e61-b27c-7943-80ff-3ae219412aa9.jsonl"
+  },
+  "repository": {
+    "root": "/Users/naive/code/agent-handoff",
+    "branch": "main",
+    "code_commit": "31219f5",
+    "remote": "https://github.com/Nai1ve/agent-handoff.git"
+  },
+  "capture": {
+    "captured_at": "2026-08-17T13:35:47Z",
+    "raw_session": "raw-session.jsonl",
+    "response_items": "response-items.jsonl",
+    "rollout_summary": "rollout-summary.json",
+    "checksums": "checksums.txt",
+    "jsonl_complete_at_capture": true
+  }
+}

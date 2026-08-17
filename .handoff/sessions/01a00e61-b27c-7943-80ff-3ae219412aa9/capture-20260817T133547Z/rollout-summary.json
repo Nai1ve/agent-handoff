@@ -1,0 +1,25 @@
+{
+  "record_count": 953,
+  "type_counts": [
+    {
+      "type": "event_msg",
+      "count": 535
+    },
+    {
+      "type": "response_item",
+      "count": 351
+    },
+    {
+      "type": "session_meta",
+      "count": 33
+    },
+    {
+      "type": "turn_context",
+      "count": 32
+    },
+    {
+      "type": "world_state",
+      "count": 2
+    }
+  ]
+}
