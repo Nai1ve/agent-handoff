@@ -19,3 +19,15 @@ func TestThreadJSON(t *testing.T) {
 		t.Fatalf("unexpected thread metadata: %+v", thread)
 	}
 }
+
+func TestThreadStartResultJSON(t *testing.T) {
+	data := []byte(`{"thread":{"id":"thread-1","sessionId":"session-1","cwd":"/tmp/project"}}`)
+
+	var result threadStartResult
+	if err := json.Unmarshal(data, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Thread.ID != "thread-1" || result.Thread.CWD != "/tmp/project" {
+		t.Fatalf("unexpected start result: %+v", result)
+	}
+}

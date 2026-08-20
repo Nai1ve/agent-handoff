@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 
+	"agent-handoff/internal/capture"
 	"agent-handoff/internal/codex"
 	"agent-handoff/internal/doctor"
 	"agent-handoff/internal/session"
@@ -22,11 +25,73 @@ func main() {
 		runDoctor()
 	case "discover":
 		runDiscover()
+	case "inject":
+		runInject(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
 		printUsage()
 		os.Exit(2)
 	}
+}
+
+func runInject(args []string) {
+	flags := flag.NewFlagSet("inject", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	cwd := flags.String("cwd", "", "working directory for the new Codex thread")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if flags.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff inject [--cwd DIR] ITEMS_FILE_OR_BUNDLE")
+		os.Exit(2)
+	}
+
+	itemsPath, err := resolveItemsPath(flags.Arg(0))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve items: %v\n", err)
+		os.Exit(1)
+	}
+	items, err := capture.LoadItems(itemsPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "load items: %v\n", err)
+		os.Exit(1)
+	}
+	client, err := codex.NewClient()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	thread, err := client.StartAndInject(context.Background(), *cwd, items)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	result := map[string]any{
+		"thread_id": thread.ID,
+		"items":     len(items),
+		"cwd":       thread.CWD,
+	}
+	data, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "encode injection result: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(string(data))
+}
+
+func resolveItemsPath(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.IsDir() {
+		return path, nil
+	}
+	itemsPath := filepath.Join(path, "response-items.jsonl")
+	if _, err := os.Stat(itemsPath); err != nil {
+		return "", fmt.Errorf("bundle has no response-items.jsonl: %w", err)
+	}
+	return itemsPath, nil
 }
 
 func runDoctor() {
@@ -66,4 +131,5 @@ func printUsage() {
 	fmt.Println("Usage:")
 	fmt.Println("  agent-handoff doctor")
 	fmt.Println("  agent-handoff discover")
+	fmt.Println("  agent-handoff inject [--cwd DIR] ITEMS_FILE_OR_BUNDLE")
 }

@@ -12,6 +12,24 @@ It reports the current working directory, Git repository, Go runtime, and
 Codex executable. The project intentionally uses only the Go standard library
 until a real integration requires another dependency.
 
+To replay a captured Codex context into a new local thread:
+
+```bash
+go run ./cmd/agent-handoff inject \
+  .handoff/sessions/<session-id>/<capture-id>
+```
+
+The command creates a new thread in the current working directory and injects
+every item from `response-items.jsonl`. Use `--cwd DIR` when the checked-out
+repository is at a different path:
+
+```bash
+go run ./cmd/agent-handoff inject --cwd /path/to/project <capture-directory>
+```
+
+This is intentionally a full replay MVP. It does not summarize, filter, or
+deduplicate context yet.
+
 ## Development
 
 ```bash
