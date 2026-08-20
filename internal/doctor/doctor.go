@@ -55,7 +55,7 @@ func Collect(ctx context.Context, dir string) Report {
 		report.Errors = append(report.Errors, "git executable not found")
 	}
 	if !report.Codex.Available {
-		report.Errors = append(report.Errors, "codex executable not found in PATH or bundled Desktop locations")
+		report.Errors = append(report.Errors, "codex executable not found; open Codex Desktop or set CODEX_PATH=/path/to/codex")
 	}
 
 	return report

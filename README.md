@@ -9,10 +9,17 @@ go run ./cmd/agent-handoff doctor
 ```
 
 It reports the current working directory, Git repository, Go runtime, and
-Codex executable. When the `codex` command is not on `PATH`, it also checks the
-Codex Desktop bundled binary and the standard `~/.codex` plugin app-server
-location. The project intentionally uses only the Go standard library until a
-real integration requires another dependency.
+Codex executable. When the `codex` command is not on `PATH`, it searches for
+the Codex Desktop app through macOS metadata, then checks the bundled binary
+and the standard `~/.codex` plugin app-server location. The project
+intentionally uses only the Go standard library until a real integration
+requires another dependency.
+
+If automatic discovery cannot find Codex, set the executable explicitly:
+
+```bash
+CODEX_PATH=/path/to/codex go run ./cmd/agent-handoff doctor
+```
 
 To replay a captured Codex context into a new local thread:
 

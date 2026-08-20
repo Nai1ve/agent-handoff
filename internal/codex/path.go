@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	runtimepkg "runtime"
+	"strings"
 )
 
 // ResolvePath finds a Codex executable available to the current machine.
@@ -24,21 +25,52 @@ func ResolvePath() (string, error) {
 			return candidate, nil
 		}
 	}
-	return "", errors.New("codex executable not found in PATH or bundled Desktop locations")
+	return "", errors.New("codex executable not found; open Codex Desktop or set CODEX_PATH=/path/to/codex")
 }
 
 func bundledCandidates() []string {
-	candidates := make([]string, 0, 4)
+	candidates := make([]string, 0, 8)
 	if home, err := os.UserHomeDir(); err == nil {
-		if codexHome := os.Getenv("CODEX_HOME"); codexHome != "" {
-			candidates = append(candidates, filepath.Join(codexHome, "plugins", ".plugin-appserver", "codex"))
-		} else {
-			candidates = append(candidates, filepath.Join(home, ".codex", "plugins", ".plugin-appserver", "codex"))
-		}
 		candidates = append(candidates, filepath.Join(home, "Applications", "ChatGPT.app", "Contents", "Resources", "codex"))
 	}
 	if runtimepkg.GOOS == "darwin" {
 		candidates = append(candidates, "/Applications/ChatGPT.app/Contents/Resources/codex")
+		candidates = append(candidates, desktopBundleCandidates()...)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		codexHome := os.Getenv("CODEX_HOME")
+		if codexHome == "" {
+			codexHome = filepath.Join(home, ".codex")
+		}
+		candidates = append(candidates, filepath.Join(codexHome, "plugins", ".plugin-appserver", "codex"))
+	}
+	return candidates
+}
+
+func desktopBundleCandidates() []string {
+	queries := []string{
+		`kMDItemCFBundleIdentifier == "com.openai.codex"`,
+		`kMDItemFSName == "ChatGPT.app"`,
+	}
+	seen := make(map[string]struct{})
+	candidates := make([]string, 0, 2)
+	for _, query := range queries {
+		output, err := exec.Command("mdfind", query).Output()
+		if err != nil {
+			continue
+		}
+		for _, appPath := range strings.Split(string(output), "\n") {
+			appPath = strings.TrimSpace(appPath)
+			if appPath == "" {
+				continue
+			}
+			codexPath := filepath.Join(appPath, "Contents", "Resources", "codex")
+			if _, ok := seen[codexPath]; ok {
+				continue
+			}
+			seen[codexPath] = struct{}{}
+			candidates = append(candidates, codexPath)
+		}
 	}
 	return candidates
 }
