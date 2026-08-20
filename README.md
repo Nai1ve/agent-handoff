@@ -9,8 +9,10 @@ go run ./cmd/agent-handoff doctor
 ```
 
 It reports the current working directory, Git repository, Go runtime, and
-Codex executable. The project intentionally uses only the Go standard library
-until a real integration requires another dependency.
+Codex executable. When the `codex` command is not on `PATH`, it also checks the
+Codex Desktop bundled binary and the standard `~/.codex` plugin app-server
+location. The project intentionally uses only the Go standard library until a
+real integration requires another dependency.
 
 To replay a captured Codex context into a new local thread:
 

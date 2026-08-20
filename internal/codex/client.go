@@ -40,9 +40,9 @@ type appServer struct {
 var _ session.Discoverer = Client{}
 
 func NewClient() (Client, error) {
-	path, err := exec.LookPath("codex")
+	path, err := ResolvePath()
 	if err != nil {
-		return Client{}, errors.New("codex executable not found")
+		return Client{}, err
 	}
 	return Client{CodexPath: path}, nil
 }

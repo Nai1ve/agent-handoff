@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"agent-handoff/internal/codex"
 )
 
 type Report struct {
@@ -41,7 +43,7 @@ func Collect(ctx context.Context, dir string) Report {
 		OS:               runtime.GOOS,
 		Arch:             runtime.GOARCH,
 		Git:              findDependency("git"),
-		Codex:            findDependency("codex"),
+		Codex:            findCodexDependency(),
 	}
 
 	if report.Git.Available {
@@ -52,8 +54,19 @@ func Collect(ctx context.Context, dir string) Report {
 	} else {
 		report.Errors = append(report.Errors, "git executable not found")
 	}
+	if !report.Codex.Available {
+		report.Errors = append(report.Errors, "codex executable not found in PATH or bundled Desktop locations")
+	}
 
 	return report
+}
+
+func findCodexDependency() Dependency {
+	path, err := codex.ResolvePath()
+	if err != nil {
+		return Dependency{}
+	}
+	return Dependency{Available: true, Path: path}
 }
 
 func findDependency(name string) Dependency {
