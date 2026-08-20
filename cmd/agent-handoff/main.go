@@ -11,6 +11,7 @@ import (
 	"agent-handoff/internal/capture"
 	"agent-handoff/internal/codex"
 	"agent-handoff/internal/doctor"
+	"agent-handoff/internal/grok"
 	"agent-handoff/internal/session"
 )
 
@@ -27,11 +28,68 @@ func main() {
 		runDiscover()
 	case "inject":
 		runInject(os.Args[2:])
+	case "import-grok":
+		runImportGrok(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
 		printUsage()
 		os.Exit(2)
 	}
+}
+
+func runImportGrok(args []string) {
+	flags := flag.NewFlagSet("import-grok", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	cwd := flags.String("cwd", "", "working directory for the new Codex thread")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if flags.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff import-grok [--cwd DIR] GROK_SESSION_DIR")
+		os.Exit(2)
+	}
+
+	summary, history, err := grok.LoadSession(flags.Arg(0))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "load Grok session: %v\n", err)
+		os.Exit(1)
+	}
+	items, stats, err := grok.ConvertChatHistory(history)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "convert Grok session: %v\n", err)
+		os.Exit(1)
+	}
+	if *cwd == "" {
+		*cwd = summary.Info.CWD
+	}
+	if *cwd == "" {
+		fmt.Fprintln(os.Stderr, "Grok session has no working directory; pass --cwd DIR")
+		os.Exit(2)
+	}
+	client, err := codex.NewClient()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	thread, err := client.StartAndInject(context.Background(), *cwd, items)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "inject converted Grok session: %v\n", err)
+		os.Exit(1)
+	}
+	result := map[string]any{
+		"source_agent":      "grok",
+		"source_session_id": summary.Info.ID,
+		"target_agent":      "codex",
+		"thread_id":         thread.ID,
+		"cwd":               thread.CWD,
+		"conversion":        stats,
+	}
+	data, err := json.MarshalIndent(result, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "encode import result: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(string(data))
 }
 
 func runInject(args []string) {
@@ -132,4 +190,5 @@ func printUsage() {
 	fmt.Println("  agent-handoff doctor")
 	fmt.Println("  agent-handoff discover")
 	fmt.Println("  agent-handoff inject [--cwd DIR] ITEMS_FILE_OR_BUNDLE")
+	fmt.Println("  agent-handoff import-grok [--cwd DIR] GROK_SESSION_DIR")
 }

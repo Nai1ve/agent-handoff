@@ -21,6 +21,17 @@ If automatic discovery cannot find Codex, set the executable explicitly:
 CODEX_PATH=/path/to/codex go run ./cmd/agent-handoff doctor
 ```
 
+To import a Grok session into a new Codex thread (experimental):
+
+```bash
+go run ./cmd/agent-handoff import-grok \
+  /Users/naive/.grok/sessions/<encoded-cwd>/<session-id>
+```
+
+The importer preserves system, user, and assistant text, converts Grok tool
+results to marked user text, and reports records it cannot represent natively.
+It never modifies the Grok session directory.
+
 To replay a captured Codex context into a new local thread:
 
 ```bash
