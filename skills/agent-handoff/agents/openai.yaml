@@ -1,0 +1,4 @@
+interface:
+  display_name: "Agent Handoff"
+  short_description: "Move coding context between agents, machines, and projects"
+  default_prompt: "Restore the requested coding-agent context into the target project, verify the target session, and report the new session ID."

@@ -26,6 +26,10 @@ type Thread struct {
 	HistoryMode string `json:"historyMode,omitempty"`
 }
 
+type Turn struct {
+	ID string `json:"id"`
+}
+
 type Client struct {
 	CodexPath string
 }
@@ -103,44 +107,71 @@ func (c Client) ListThreads(ctx context.Context, cwd string, limit int) ([]Threa
 // StartAndInject creates a new thread and appends all captured items to it.
 // This is intentionally a complete replay for the first MVP.
 func (c Client) StartAndInject(ctx context.Context, cwd string, items []json.RawMessage) (Thread, error) {
-	if cwd == "" {
-		var err error
-		cwd, err = os.Getwd()
-		if err != nil {
-			return Thread{}, fmt.Errorf("get working directory: %w", err)
-		}
-	}
-	cwd, err := filepath.Abs(cwd)
+	thread, server, err := c.startThreadAndInject(ctx, cwd, items)
 	if err != nil {
-		return Thread{}, fmt.Errorf("resolve working directory: %w", err)
+		return Thread{}, err
 	}
-	if len(items) == 0 {
-		return Thread{}, errors.New("items are empty")
-	}
+	defer server.Close()
+	return thread, nil
+}
 
-	server, err := c.startServer(ctx)
+// StartAndInjectAndTurn restores items and creates one real, user-visible turn.
+// The turn is used to make the restored context available to the agent and to
+// give clients such as Desktop a normal turn record to display.
+func (c Client) StartAndInjectAndTurn(ctx context.Context, cwd string, items []json.RawMessage, prompt string) (Thread, error) {
+	thread, server, err := c.startThreadAndInject(ctx, cwd, items)
 	if err != nil {
 		return Thread{}, err
 	}
 	defer server.Close()
 
+	if err := startTurnAndWait(ctx, server.stdin, server.reader, 4, thread.ID, prompt); err != nil {
+		return Thread{}, fmt.Errorf("start restore turn: %w", err)
+	}
+	return thread, nil
+}
+
+func (c Client) startThreadAndInject(ctx context.Context, cwd string, items []json.RawMessage) (Thread, *appServer, error) {
+	if cwd == "" {
+		var err error
+		cwd, err = os.Getwd()
+		if err != nil {
+			return Thread{}, nil, fmt.Errorf("get working directory: %w", err)
+		}
+	}
+	cwd, err := filepath.Abs(cwd)
+	if err != nil {
+		return Thread{}, nil, fmt.Errorf("resolve working directory: %w", err)
+	}
+	if len(items) == 0 {
+		return Thread{}, nil, errors.New("items are empty")
+	}
+
+	server, err := c.startServer(ctx)
+	if err != nil {
+		return Thread{}, nil, err
+	}
+
 	var startResult threadStartResult
 	if err := rpcCallResult(ctx, server.stdin, server.reader, 2, "thread/start", map[string]any{
 		"cwd": cwd,
 	}, &startResult); err != nil {
-		return Thread{}, fmt.Errorf("start thread: %w", err)
+		server.Close()
+		return Thread{}, nil, fmt.Errorf("start thread: %w", err)
 	}
 	if startResult.Thread.ID == "" {
-		return Thread{}, errors.New("start thread returned an empty thread id")
+		server.Close()
+		return Thread{}, nil, errors.New("start thread returned an empty thread id")
 	}
 
 	if err := rpcCall(ctx, server.stdin, server.reader, 3, "thread/inject_items", map[string]any{
 		"threadId": startResult.Thread.ID,
 		"items":    items,
 	}); err != nil {
-		return Thread{}, fmt.Errorf("inject items: %w", err)
+		server.Close()
+		return Thread{}, nil, fmt.Errorf("inject items: %w", err)
 	}
-	return startResult.Thread, nil
+	return startResult.Thread, server, nil
 }
 
 func (c Client) startServer(ctx context.Context) (*appServer, error) {
@@ -225,6 +256,78 @@ type threadListResult struct {
 
 type threadStartResult struct {
 	Thread Thread `json:"thread"`
+}
+
+type turnStartResult struct {
+	Turn Turn `json:"turn"`
+}
+
+type rpcMessage struct {
+	ID     *int            `json:"id"`
+	Method string          `json:"method"`
+	Result json.RawMessage `json:"result"`
+	Params json.RawMessage `json:"params"`
+	Error  *rpcError       `json:"error,omitempty"`
+}
+
+func startTurnAndWait(ctx context.Context, stdin io.Writer, reader *bufio.Reader, id int, threadID, prompt string) error {
+	if strings.TrimSpace(threadID) == "" {
+		return errors.New("thread id is empty")
+	}
+	if strings.TrimSpace(prompt) == "" {
+		return errors.New("turn prompt is empty")
+	}
+	if err := writeRPC(stdin, rpcRequest{
+		Method: "turn/start",
+		ID:     id,
+		Params: map[string]any{
+			"threadId": threadID,
+			"input": []map[string]string{{
+				"type": "text",
+				"text": prompt,
+			}},
+		},
+	}); err != nil {
+		return err
+	}
+
+	turnStarted := false
+	turnCompleted := false
+	for {
+		line, err := readLine(ctx, reader)
+		if err != nil {
+			return err
+		}
+		var message rpcMessage
+		if err := json.Unmarshal(line, &message); err != nil {
+			continue
+		}
+
+		if message.ID != nil && *message.ID == id {
+			if message.Error != nil {
+				return fmt.Errorf("RPC %d: %s", message.Error.Code, message.Error.Message)
+			}
+			var result turnStartResult
+			if err := json.Unmarshal(message.Result, &result); err != nil {
+				return fmt.Errorf("decode turn/start response: %w", err)
+			}
+			if result.Turn.ID == "" {
+				return errors.New("turn/start returned an empty turn id")
+			}
+			turnStarted = true
+			if turnCompleted {
+				return nil
+			}
+			continue
+		}
+
+		if message.Method == "turn/completed" {
+			turnCompleted = true
+			if turnStarted {
+				return nil
+			}
+		}
+	}
 }
 
 func rpcCall(ctx context.Context, stdin io.Writer, reader *bufio.Reader, id int, method string, params any) error {

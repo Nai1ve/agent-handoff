@@ -1,7 +1,11 @@
 package codex
 
 import (
+	"bufio"
+	"bytes"
+	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -29,5 +33,37 @@ func TestThreadStartResultJSON(t *testing.T) {
 	}
 	if result.Thread.ID != "thread-1" || result.Thread.CWD != "/tmp/project" {
 		t.Fatalf("unexpected start result: %+v", result)
+	}
+}
+
+func TestStartTurnAndWait(t *testing.T) {
+	serverOutput := strings.Join([]string{
+		`{"id":4,"result":{"turn":{"id":"turn-1"}}}`,
+		`{"method":"item/started","params":{}}`,
+		`{"method":"turn/completed","params":{"turn":{"id":"turn-1"}}}`,
+		"",
+	}, "\n")
+	var request bytes.Buffer
+	err := startTurnAndWait(context.Background(), &request, bufio.NewReader(strings.NewReader(serverOutput)), 4, "thread-1", "summarize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(request.String(), `"method":"turn/start"`) || !strings.Contains(request.String(), `"threadId":"thread-1"`) {
+		t.Fatalf("unexpected request: %s", request.String())
+	}
+}
+
+func TestStartTurnAndWaitReturnsRPCError(t *testing.T) {
+	serverOutput := `{"id":4,"error":{"code":-1,"message":"turn rejected"}}` + "\n"
+	err := startTurnAndWait(context.Background(), &bytes.Buffer{}, bufio.NewReader(strings.NewReader(serverOutput)), 4, "thread-1", "summarize")
+	if err == nil || !strings.Contains(err.Error(), "turn rejected") {
+		t.Fatalf("expected RPC error, got %v", err)
+	}
+}
+
+func TestStartTurnAndWaitRequiresPrompt(t *testing.T) {
+	err := startTurnAndWait(context.Background(), &bytes.Buffer{}, bufio.NewReader(strings.NewReader("")), 4, "thread-1", " ")
+	if err == nil || !strings.Contains(err.Error(), "prompt is empty") {
+		t.Fatalf("expected empty prompt error, got %v", err)
 	}
 }
