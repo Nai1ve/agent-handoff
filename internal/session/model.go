@@ -1,10 +1,7 @@
 package session
 
-type Session struct {
-	ID          string `json:"id"`
-	Agent       string `json:"agent"`
-	Path        string `json:"path,omitempty"`
-	CWD         string `json:"cwd,omitempty"`
-	UpdatedAt   int64  `json:"updated_at,omitempty"`
-	HistoryMode string `json:"history_mode,omitempty"`
-}
+import "agent-handoff/internal/model"
+
+// Session is kept as a package-level alias for callers of the discovery API.
+// The canonical cross-harness representation is model.SourceSession.
+type Session = model.SourceSession

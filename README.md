@@ -21,7 +21,9 @@ Git 能保存代码、分支和提交，但不能完整保存“这个 Agent 为
 当前已验证：
 
 - Grok -> Codex：读取 Grok session，转换为 Codex items，并恢复到指定项目。
-- Codex bundle -> Codex：读取 `response-items.jsonl`，创建新 Codex thread 并注入。
+- `grok-build` -> `codex-desktop`：当前用于验证 harness 间迁移的第一条真实适配器链路。
+- 统一适配器链路：`SourceAdapter` 负责读取和归一化，`TargetAdapter` 负责渲染和恢复。
+- `codex-desktop` -> `codex-desktop`：读取 rollout JSONL 或 bundle，转换为统一 item，创建新 Codex thread 并注入。
 - Codex App Server：`thread/start`、`thread/inject_items`、`turn/start` 和 `turn/completed`。
 - Codex Desktop 项目登记：将恢复线程绑定到本机已有项目。
 - Go 标准库实现：当前不依赖第三方 Go 包。
@@ -31,11 +33,21 @@ Git 能保存代码、分支和提交，但不能完整保存“这个 Agent 为
 ## 核心概念
 
 - **Harness**：承载 Agent 运行时、会话、工具调用和项目上下文的工具，例如 Codex、Claude Code、OpenCode、Grok 等。
+- **AgentHarness**：统一标识 Agent 和运行面。当前枚举值为 `codex-desktop`、`codex-cli`、`grok-build`；Codex 的 Desktop/CLI 通过值的后缀区分。
 - **Source**：产生上下文的 Agent、机器和会话。
 - **Target**：接收上下文的 Agent、机器、项目和新会话。
 - **Adapter**：某个源 harness 到目标 harness 的格式转换和恢复实现。
 - **Bundle**：可在机器之间传输的上下文包，应该包含来源、目标、代码提交、上下文记录、校验和和恢复信息。
 - **Durable state**：适合长期保存和跨机器同步的任务状态，例如目标、决策、约束、已修改文件、测试结果和待办事项。
+
+统一模型位于 `internal/model`：
+
+- `SourceSession`：源 Agent Harness、会话位置、机器和 Git 快照。
+- `NormalizedItem`：与具体 harness 无关的消息、工具结果、附件和 provenance。
+- `TargetSession`：目标 Agent Harness、项目、机器、thread 和恢复验证。
+- `HandoffManifest`：一次交接的源、目标、产物、统计、状态和时间。
+
+适配器只负责两件事：把源会话转换为 `NormalizedItem`，以及把 `NormalizedItem` 渲染成目标 harness 的输入。机器切换和 harness 切换因此共享同一份 manifest，而不是各做一套流程。
 
 核心边界是：源 Agent 的私有数据库和 Desktop 索引不是可移植格式。跨机器恢复应通过 adapter 和公开接口完成，不把 `state_5.sqlite` 或 Desktop 私有状态当成 handoff 数据。
 
@@ -62,7 +74,7 @@ go run ./cmd/agent-handoff import-grok \
   /Users/naive/.grok/sessions/<encoded-cwd>/<session-id>
 ```
 
-命令会输出 `thread_id`、`project_id`、`project_registered`、`turn_created` 和转换统计。它不会修改 Grok 原始会话目录。
+命令会输出统一的 `HandoffManifest`；线程和项目位于 `manifest.target`，恢复检查位于 `manifest.target.verification`，转换统计位于 `manifest.stats`。它不会修改 Grok 原始会话目录。
 
 ### Codex bundle -> Codex
 
@@ -73,6 +85,25 @@ go run ./cmd/agent-handoff inject \
 ```
 
 目录中需要包含 `response-items.jsonl`。这是完整重放模式，适合先验证链路，不适合长期承载超长会话。
+
+也可以直接读取 Codex rollout JSONL：
+
+```bash
+go run ./cmd/agent-handoff import-codex \
+  --cwd /path/to/target-project \
+  --continue-prompt '已恢复 Codex 上下文。请确认已读取并总结当前状态，不要修改文件。' \
+  /Users/naive/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl
+```
+
+需要生成可提交或跨机器传输的 Codex bundle 时：
+
+```bash
+go run ./cmd/agent-handoff capture-codex \
+  --output .handoff/sessions/<session-id>/<capture-id> \
+  /Users/naive/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl
+```
+
+输出目录包含 `response-items.jsonl`、`manifest.json` 和 `checksums.txt`。源 rollout 不会被修改；提交前应对源会话做敏感信息检查，必要时先使用脱敏副本。
 
 ### 修复项目归属
 
@@ -106,9 +137,9 @@ skills/agent-handoff/SKILL.md
 
 目标是先覆盖格式和恢复链路，不追求 token 效率。每个适配器都必须保留原始证据，并提供可重复的转换统计和恢复验证。
 
-- [ ] 建立统一的 `SourceSession`、`NormalizedItem`、`TargetSession` 和 `HandoffManifest` 模型。
-- [ ] 完善 Grok -> Codex 适配器，覆盖 tool call、附件、图片、错误和不完整尾记录。
-- [ ] 增加 Codex -> Codex 的自动 capture、bundle 和 restore 命令。
+- [x] 建立统一的 `SourceSession`、`NormalizedItem`、`TargetSession` 和 `HandoffManifest` 模型。
+- [ ] 完善 Grok -> Codex 适配器，覆盖附件、图片、错误和不完整尾记录（当前 MVP 已保留文本、system、reasoning、tool call 和 tool result）。
+- [x] 增加 Codex -> Codex 的 capture、bundle 和 restore 命令（`capture-codex`、`import-codex` 和 `inject`）。
 - [ ] 增加 Claude Code session 的发现、读取和 Codex 导入。
 - [ ] 增加 OpenCode session 的发现、读取和 Codex 导入。
 - [ ] 调研并接入其他主流 harness，例如 Gemini CLI、Cursor/Agent、Cline 等；没有稳定格式时保留原始文件并明确标记实验性。

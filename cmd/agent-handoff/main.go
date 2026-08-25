@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"agent-handoff/internal/capture"
 	"agent-handoff/internal/codex"
 	"agent-handoff/internal/doctor"
 	"agent-handoff/internal/grok"
+	"agent-handoff/internal/model"
 	"agent-handoff/internal/session"
 )
 
@@ -32,6 +34,10 @@ func main() {
 		runInject(os.Args[2:])
 	case "import-grok":
 		runImportGrok(os.Args[2:])
+	case "import-codex":
+		runImportCodex(os.Args[2:])
+	case "capture-codex":
+		runCaptureCodex(os.Args[2:])
 	case "register-project":
 		runRegisterProject(os.Args[2:])
 	default:
@@ -70,6 +76,7 @@ func runImportGrok(args []string) {
 	flags := flag.NewFlagSet("import-grok", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	cwd := flags.String("cwd", "", "working directory for the new Codex thread")
+	title := flags.String("title", "", "title for the restored target session")
 	continuePrompt := flags.String("continue-prompt", defaultRestorePrompt, "prompt for the first real turn after importing")
 	noContinue := flags.Bool("no-continue", false, "only inject items; do not start a model turn")
 	if err := flags.Parse(args); err != nil {
@@ -80,21 +87,17 @@ func runImportGrok(args []string) {
 		os.Exit(2)
 	}
 
-	summary, history, err := grok.LoadSession(flags.Arg(0))
+	sourceAdapter := grok.Adapter{}
+	source, normalized, err := sourceAdapter.Load(context.Background(), flags.Arg(0))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "load Grok session: %v\n", err)
 		os.Exit(1)
 	}
-	items, stats, err := grok.ConvertChatHistory(history)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "convert Grok session: %v\n", err)
-		os.Exit(1)
+	if *cwd == "" {
+		*cwd = source.CWD
 	}
 	if *cwd == "" {
-		*cwd = summary.Info.CWD
-	}
-	if *cwd == "" {
-		fmt.Fprintln(os.Stderr, "Grok session has no working directory; pass --cwd DIR")
+		fmt.Fprintln(os.Stderr, "source session has no working directory; pass --cwd DIR")
 		os.Exit(2)
 	}
 	client, err := codex.NewClient()
@@ -102,35 +105,161 @@ func runImportGrok(args []string) {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
-	var thread codex.Thread
-	if *noContinue {
-		thread, err = client.StartAndInject(context.Background(), *cwd, items)
-	} else {
-		thread, err = client.StartAndInjectAndTurn(context.Background(), *cwd, items, *continuePrompt)
+	target := model.TargetSession{
+		SchemaVersion: "1",
+		Harness:       codex.Adapter{}.AgentHarness(),
+		ProjectPath:   *cwd,
+		Machine:       model.CurrentMachineSnapshot(),
+		Title:         *title,
+		Adapter:       fmt.Sprintf("%s-to-%s", source.Harness, codex.Adapter{}.AgentHarness()),
 	}
+	prompt := *continuePrompt
+	if *noContinue {
+		prompt = ""
+	}
+	targetAdapter := codex.Adapter{Client: client}
+	target, err = targetAdapter.Restore(context.Background(), target, normalized, prompt)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "restore converted Grok session: %v\n", err)
 		os.Exit(1)
 	}
-	result := map[string]any{
-		"source_agent":      "grok",
-		"source_session_id": summary.Info.ID,
-		"target_agent":      "codex",
-		"thread_id":         thread.ID,
-		"cwd":               thread.CWD,
-		"turn_created":      !*noContinue,
-		"conversion":        stats,
+	manifest := model.HandoffManifest{
+		SchemaVersion: "1",
+		HandoffID:     fmt.Sprintf("%s-%d", source.ID, time.Now().UnixNano()),
+		Status:        target.Status,
+		Source:        source,
+		Target:        target,
+		Stats: model.HandoffStats{
+			SourceRecords:   source.RecordCount,
+			NormalizedItems: len(normalized),
+			InjectedItems:   target.InjectedItems,
+			SkippedRecords:  source.RecordCount - len(normalized),
+		},
+		CreatedAt: time.Now().UTC(),
+		UpdatedAt: time.Now().UTC(),
 	}
-	registration, registrationErr := codex.RegisterProjectForThread(thread.CWD, thread.ID)
-	result["project_registered"] = registration.Registered
-	result["project_id"] = registration.ID
-	if registrationErr != nil {
-		result["project_error"] = registrationErr.Error()
-		fmt.Fprintf(os.Stderr, "warning: register Desktop project: %v\n", registrationErr)
+	conversion := grok.ImportStats{
+		SourceRecords:  source.RecordCount,
+		ConvertedItems: len(normalized),
+		SkippedRecords: source.RecordCount - len(normalized),
 	}
+	result := map[string]any{"manifest": manifest, "conversion": conversion}
 	data, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "encode import result: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(string(data))
+}
+
+func runImportCodex(args []string) {
+	flags := flag.NewFlagSet("import-codex", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	cwd := flags.String("cwd", "", "working directory for the new Codex thread")
+	title := flags.String("title", "", "title for the restored target session")
+	continuePrompt := flags.String("continue-prompt", defaultRestorePrompt, "prompt for the first real turn after importing")
+	noContinue := flags.Bool("no-continue", false, "only inject items; do not start a model turn")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if flags.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff import-codex [--cwd DIR] CODEX_ROLLOUT_OR_BUNDLE")
+		os.Exit(2)
+	}
+
+	sourceAdapter := codex.Adapter{}
+	source, normalized, err := sourceAdapter.Load(context.Background(), flags.Arg(0))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "load Codex session: %v\n", err)
+		os.Exit(1)
+	}
+	if *cwd == "" {
+		*cwd = source.CWD
+	}
+	if *cwd == "" {
+		fmt.Fprintln(os.Stderr, "source session has no working directory; pass --cwd DIR")
+		os.Exit(2)
+	}
+	client, err := codex.NewClient()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	target := model.TargetSession{
+		SchemaVersion: "1",
+		Harness:       codex.Adapter{}.AgentHarness(),
+		ProjectPath:   *cwd,
+		Machine:       model.CurrentMachineSnapshot(),
+		Title:         *title,
+		Adapter:       fmt.Sprintf("%s-to-%s", source.Harness, codex.Adapter{}.AgentHarness()),
+	}
+	prompt := *continuePrompt
+	if *noContinue {
+		prompt = ""
+	}
+	target, err = (codex.Adapter{Client: client}).Restore(context.Background(), target, normalized, prompt)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "restore Codex session: %v\n", err)
+		os.Exit(1)
+	}
+	now := time.Now().UTC()
+	manifest := model.HandoffManifest{
+		SchemaVersion: "1",
+		HandoffID:     fmt.Sprintf("%s-%d", source.ID, now.UnixNano()),
+		Status:        target.Status,
+		Source:        source,
+		Target:        target,
+		Stats: model.HandoffStats{
+			SourceRecords:   source.RecordCount,
+			NormalizedItems: len(normalized),
+			InjectedItems:   target.InjectedItems,
+			SkippedRecords:  source.RecordCount - len(normalized),
+		},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	data, err := json.MarshalIndent(map[string]any{"manifest": manifest}, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "encode import result: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(string(data))
+}
+
+func runCaptureCodex(args []string) {
+	flags := flag.NewFlagSet("capture-codex", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	output := flags.String("output", "", "portable bundle output directory")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if flags.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff capture-codex [--output DIR] CODEX_ROLLOUT_OR_BUNDLE")
+		os.Exit(2)
+	}
+
+	source, normalized, err := (codex.Adapter{}).Load(context.Background(), flags.Arg(0))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "load Codex session: %v\n", err)
+		os.Exit(1)
+	}
+	if *output == "" {
+		now := time.Now().UTC().Format("20060102T150405Z")
+		*output = filepath.Join(".handoff", "sessions", source.ID, now)
+	}
+	items, err := (codex.Adapter{}).Render(normalized)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "render Codex session: %v\n", err)
+		os.Exit(1)
+	}
+	manifest, err := capture.WriteBundle(*output, source, items)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "write Codex bundle: %v\n", err)
+		os.Exit(1)
+	}
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "encode capture result: %v\n", err)
 		os.Exit(1)
 	}
 	fmt.Println(string(data))
@@ -242,5 +371,7 @@ func printUsage() {
 	fmt.Println("  agent-handoff discover")
 	fmt.Println("  agent-handoff inject [--cwd DIR] ITEMS_FILE_OR_BUNDLE")
 	fmt.Println("  agent-handoff import-grok [--cwd DIR] GROK_SESSION_DIR")
+	fmt.Println("  agent-handoff import-codex [--cwd DIR] CODEX_ROLLOUT_OR_BUNDLE")
+	fmt.Println("  agent-handoff capture-codex [--output DIR] CODEX_ROLLOUT_OR_BUNDLE")
 	fmt.Println("  agent-handoff register-project --cwd DIR --thread-id THREAD_ID")
 }

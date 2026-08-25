@@ -5,12 +5,14 @@ description: 在不同代码 Agent、机器和项目之间恢复开发上下文�
 
 # Agent Handoff
 
-将源 Agent 的会话或 handoff bundle 转换为目标 Agent 可接受的上下文，并恢复到目标项目。当前 MVP 采用完整注入，不做摘要、裁剪或去重；源 Agent 和目标 Agent 可以相同，也可以不同。
+将源 Agent Harness 的会话或 handoff bundle 转换为目标 Agent Harness 可接受的上下文，并恢复到目标项目。当前 MVP 采用完整注入，不做摘要、裁剪或去重；源和目标可以是同一 harness 的不同机器，也可以是不同 harness。
+
+统一模型位于 `internal/model`：`SourceSession` 描述源、`NormalizedItem` 描述跨 harness 语义、`TargetSession` 描述目标恢复、`HandoffManifest` 描述整次交接。当前枚举值是 `codex-desktop`、`codex-cli`、`grok-build`。
 
 ## 执行前
 
 - 明确四个对象：源 Agent、源会话、目标 Agent、目标项目目录。不要把源项目目录自动当成目标目录。
-- 根据源 Agent 选择适配器。当前已实现的是 Grok → Codex（`import-grok`）和 Codex bundle → Codex（`inject`）；其他方向必须先确认有对应适配器或官方导入接口，不要猜测文件格式。
+- 根据源和目标 Agent Harness 选择适配器。当前已实现的是 `grok-build -> codex-desktop`（`import-grok`）、`codex-desktop -> codex-desktop`（`import-codex`）和 Codex bundle -> `codex-desktop`（`inject`）；其他方向必须先确认有对应适配器或官方导入接口，不要猜测文件格式。
 - Grok session 目录通常是 `~/.grok/sessions/<URL 编码 cwd>/<session-id>`。先确认目录存在；不要修改源 Agent 的原始会话文件。
 - 确认目标项目目录存在，优先使用 `codex_app.list_projects` 查到的项目路径。目标项目必须是用户明确指定的目录。
 - 这是有副作用的操作：会创建目标会话、写入上下文，并可能触发一次模型 turn。只有用户明确要求迁移/恢复时才执行。
@@ -35,6 +37,24 @@ go run ./cmd/agent-handoff inject \
   --cwd "$TARGET_PROJECT" \
   "$HANDOFF_BUNDLE"
 ```
+
+Codex rollout JSONL 也可以通过统一 source adapter 导入：
+
+```bash
+go run ./cmd/agent-handoff import-codex \
+  --cwd "$TARGET_PROJECT" \
+  "$CODEX_ROLLOUT_OR_BUNDLE"
+```
+
+需要先生成可提交或跨机器传输的 bundle 时：
+
+```bash
+go run ./cmd/agent-handoff capture-codex \
+  --output .handoff/sessions/<session-id>/<capture-id> \
+  "$CODEX_ROLLOUT_JSONL"
+```
+
+capture 会写入 `response-items.jsonl`、`manifest.json` 和 `checksums.txt`。提交前必须检查源会话是否包含密钥、密码或其他敏感信息；必要时先对源副本脱敏。不要把 rollout 原文、Desktop 私有数据库或 Keychain 内容放入 Git。
 
 对于尚未实现的方向，先保留源 bundle，并报告缺少的适配器；不要直接复制目标 Agent 的内部数据库或私有会话文件。
 

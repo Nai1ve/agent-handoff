@@ -1,6 +1,10 @@
 package capture
 
-import "time"
+import (
+	"time"
+
+	"agent-handoff/internal/model"
+)
 
 type CaptureSummary struct {
 	FilePath       string         `json:"file_path"`
@@ -28,4 +32,14 @@ func BuildCapturePlan(sessionID string, source string, output string) CapturePla
 		Source:    source,
 		Output:    output,
 	}
+}
+
+type BundleManifest struct {
+	SchemaVersion string              `json:"schema_version"`
+	Kind          string              `json:"kind"`
+	CaptureID     string              `json:"capture_id"`
+	Source        model.SourceSession `json:"source"`
+	Stats         model.HandoffStats  `json:"stats"`
+	Artifacts     []model.Artifact    `json:"artifacts"`
+	CreatedAt     time.Time           `json:"created_at"`
 }

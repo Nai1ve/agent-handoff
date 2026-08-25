@@ -12,7 +12,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
+	"agent-handoff/internal/model"
 	"agent-handoff/internal/session"
 )
 
@@ -32,6 +34,7 @@ type Turn struct {
 
 type Client struct {
 	CodexPath string
+	Harness   model.AgentHarness
 }
 
 type appServer struct {
@@ -48,7 +51,7 @@ func NewClient() (Client, error) {
 	if err != nil {
 		return Client{}, err
 	}
-	return Client{CodexPath: path}, nil
+	return Client{CodexPath: path, Harness: model.AgentHarnessCodexDesktop}, nil
 }
 
 func (c Client) Discover(ctx context.Context, cwd string, limit int) ([]session.Session, error) {
@@ -61,14 +64,20 @@ func (c Client) Discover(ctx context.Context, cwd string, limit int) ([]session.
 	for _, thread := range threads {
 		sessions = append(sessions, session.Session{
 			ID:          thread.ID,
-			Agent:       "codex",
-			Path:        thread.Path,
+			Harness:     model.AgentHarnessCodexDesktop,
+			SessionPath: thread.Path,
 			CWD:         thread.CWD,
-			UpdatedAt:   thread.UpdatedAt,
-			HistoryMode: thread.HistoryMode,
+			UpdatedAt:   unixSeconds(thread.UpdatedAt),
 		})
 	}
 	return sessions, nil
+}
+
+func unixSeconds(milliseconds int64) time.Time {
+	if milliseconds == 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(milliseconds).UTC()
 }
 
 func (c Client) ListThreads(ctx context.Context, cwd string, limit int) ([]Thread, error) {
