@@ -64,6 +64,7 @@ func (c Client) Discover(ctx context.Context, cwd string, limit int) ([]session.
 	for _, thread := range threads {
 		sessions = append(sessions, session.Session{
 			ID:          thread.ID,
+			Name:        thread.Name,
 			Harness:     model.AgentHarnessCodexDesktop,
 			SessionPath: thread.Path,
 			CWD:         thread.CWD,
@@ -71,6 +72,33 @@ func (c Client) Discover(ctx context.Context, cwd string, limit int) ([]session.
 		})
 	}
 	return sessions, nil
+}
+
+// FindThreadByName selects a uniquely named Codex thread. Names are matched
+// exactly because fuzzy matching could export the wrong conversation.
+func FindThreadByName(threads []Thread, name string) (Thread, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Thread{}, errors.New("Codex session name is empty")
+	}
+	var matches []Thread
+	for _, thread := range threads {
+		if thread.Name == name {
+			matches = append(matches, thread)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return Thread{}, fmt.Errorf("Codex session name %q was not found", name)
+	case 1:
+		return matches[0], nil
+	default:
+		ids := make([]string, 0, len(matches))
+		for _, match := range matches {
+			ids = append(ids, match.ID)
+		}
+		return Thread{}, fmt.Errorf("Codex session name %q is ambiguous; matching thread IDs: %s", name, strings.Join(ids, ", "))
+	}
 }
 
 func unixSeconds(milliseconds int64) time.Time {

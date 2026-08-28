@@ -10,13 +10,13 @@ import (
 )
 
 func TestThreadJSON(t *testing.T) {
-	data := []byte(`{"id":"thread-1","sessionId":"session-1","path":"/tmp/rollout.jsonl","cwd":"/tmp/project","updatedAt":123,"historyMode":"legacy"}`)
+	data := []byte(`{"id":"thread-1","sessionId":"session-1","name":"产品系统开发","path":"/tmp/rollout.jsonl","cwd":"/tmp/project","updatedAt":123,"historyMode":"legacy"}`)
 
 	var thread Thread
 	if err := json.Unmarshal(data, &thread); err != nil {
 		t.Fatal(err)
 	}
-	if thread.ID != "thread-1" || thread.SessionID != "session-1" {
+	if thread.ID != "thread-1" || thread.SessionID != "session-1" || thread.Name != "产品系统开发" {
 		t.Fatalf("unexpected thread identity: %+v", thread)
 	}
 	if thread.Path != "/tmp/rollout.jsonl" || thread.UpdatedAt != 123 {
@@ -34,6 +34,17 @@ func TestFindThreadByThreadOrSessionID(t *testing.T) {
 	}
 	if _, err := FindThread(threads, "missing"); err == nil {
 		t.Fatal("expected missing thread error")
+	}
+}
+
+func TestFindThreadByUniqueName(t *testing.T) {
+	threads := []Thread{{ID: "thread-1", Name: "产品系统开发"}, {ID: "thread-2", Name: "另一个任务"}}
+	thread, err := FindThreadByName(threads, "产品系统开发")
+	if err != nil || thread.ID != "thread-1" {
+		t.Fatalf("find named thread: thread=%+v err=%v", thread, err)
+	}
+	if _, err := FindThreadByName([]Thread{{ID: "a", Name: "same"}, {ID: "b", Name: "same"}}, "same"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("expected ambiguous name error, got %v", err)
 	}
 }
 

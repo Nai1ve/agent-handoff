@@ -81,6 +81,15 @@ go run ./cmd/agent-handoff export \
 
 `--session-id` 可以是 `thread/list` 返回的 `id` 或 `sessionId`。当前自动发现只覆盖 Codex Desktop；Grok/Claude 没有稳定的公开会话列表 API 时，继续把已知会话路径交给 `capture`。
 
+也可以先输出名称与 thread ID 映射：
+
+```bash
+go run ./cmd/agent-handoff discover --cwd "$SOURCE_PROJECT" --format table
+go run ./cmd/agent-handoff export --session-name '产品系统开发' --cwd "$SOURCE_PROJECT" --output "$BUNDLE_DIR"
+```
+
+名称采用精确匹配且必须唯一；发现重名时不要猜测，改用 `--session-id`。
+
 对于尚未实现的方向，先保留源 bundle，并报告缺少的适配器；不要直接复制目标 Agent 的内部数据库或私有会话文件。
 
 Codex 目标的命令会依次完成：

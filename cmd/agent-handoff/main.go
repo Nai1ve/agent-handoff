@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"text/tabwriter"
 	"time"
 
 	"agent-handoff/internal/adapter"
@@ -34,7 +35,7 @@ func main() {
 	case "doctor":
 		runDoctor()
 	case "discover":
-		runDiscover()
+		runDiscover(os.Args[2:])
 	case "export":
 		runExport(os.Args[2:])
 	case "inject":
@@ -435,6 +436,7 @@ func runExport(args []string) {
 	flags.SetOutput(os.Stderr)
 	sourceName := flags.String("source", "codex", "source harness; currently only codex is discoverable")
 	sessionID := flags.String("session-id", "", "Codex thread ID or session ID")
+	sessionName := flags.String("session-name", "", "exact Codex thread name; must be unique")
 	cwd := flags.String("cwd", "", "working directory used to search Codex threads")
 	limit := flags.Int("limit", 100, "maximum number of Codex threads to inspect")
 	output := flags.String("output", "", "portable bundle output directory")
@@ -442,8 +444,8 @@ func runExport(args []string) {
 	if err := flags.Parse(args); err != nil {
 		os.Exit(2)
 	}
-	if flags.NArg() != 0 || *sessionID == "" {
-		fmt.Fprintln(os.Stderr, "usage: agent-handoff export --source codex --session-id ID [--cwd DIR] [--limit N] [--output DIR] [--include-raw]")
+	if flags.NArg() != 0 || (*sessionID == "" && *sessionName == "") || (*sessionID != "" && *sessionName != "") {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff export --source codex (--session-id ID | --session-name NAME) [--cwd DIR] [--limit N] [--output DIR] [--include-raw]")
 		os.Exit(2)
 	}
 	sourceHarness, err := registry.ParseHarness(*sourceName)
@@ -465,13 +467,22 @@ func runExport(args []string) {
 		fmt.Fprintf(os.Stderr, "discover Codex sessions: %v\n", err)
 		os.Exit(1)
 	}
-	thread, err := codex.FindThread(threads, *sessionID)
+	var thread codex.Thread
+	if *sessionName != "" {
+		thread, err = codex.FindThreadByName(threads, *sessionName)
+	} else {
+		thread, err = codex.FindThread(threads, *sessionID)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
+	selector := *sessionID
+	if selector == "" {
+		selector = *sessionName
+	}
 	if thread.Path == "" {
-		fmt.Fprintf(os.Stderr, "Codex session %q has no rollout path; export the session file with capture instead\n", *sessionID)
+		fmt.Fprintf(os.Stderr, "Codex session %q has no rollout path; export the session file with capture instead\n", selector)
 		os.Exit(1)
 	}
 	sourceAdapter, err := registry.Source(model.AgentHarnessCodexDesktop)
@@ -709,24 +720,56 @@ func runDoctor() {
 	fmt.Println(string(data))
 }
 
-func runDiscover() {
+func runDiscover(args []string) {
+	flags := flag.NewFlagSet("discover", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	cwd := flags.String("cwd", "", "working directory used to search Codex threads")
+	limit := flags.Int("limit", 20, "maximum number of Codex threads to list")
+	format := flags.String("format", "json", "output format: json or table")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff discover [--cwd DIR] [--limit N] [--format json|table]")
+		os.Exit(2)
+	}
 	client, err := codex.NewClient()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n", err)
 		os.Exit(1)
 	}
 	var discoverer session.Discoverer = client
-	sessions, err := discoverer.Discover(context.Background(), "", 20)
+	sessions, err := discoverer.Discover(context.Background(), *cwd, *limit)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "discover sessions: %v\n", err)
 		os.Exit(1)
 	}
-	data, err := json.MarshalIndent(sessions, "", "  ")
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "encode threads: %v\n", err)
-		os.Exit(1)
+	switch *format {
+	case "json":
+		data, err := json.MarshalIndent(sessions, "", "  ")
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "encode threads: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println(string(data))
+	case "table":
+		writer := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(writer, "NAME\tTHREAD_ID\tCWD\tUPDATED_AT")
+		for _, item := range sessions {
+			name := item.Name
+			if name == "" {
+				name = "<unnamed>"
+			}
+			fmt.Fprintf(writer, "%s\t%s\t%s\t%s\n", name, item.ID, item.CWD, item.UpdatedAt.Format(time.RFC3339))
+		}
+		if err := writer.Flush(); err != nil {
+			fmt.Fprintf(os.Stderr, "write session mapping: %v\n", err)
+			os.Exit(1)
+		}
+	default:
+		fmt.Fprintf(os.Stderr, "unsupported discover format %q\n", *format)
+		os.Exit(2)
 	}
-	fmt.Println(string(data))
 }
 
 func printUsage() {
@@ -734,8 +777,8 @@ func printUsage() {
 	fmt.Println()
 	fmt.Println("Usage:")
 	fmt.Println("  agent-handoff doctor")
-	fmt.Println("  agent-handoff discover")
-	fmt.Println("  agent-handoff export --source codex --session-id ID [--cwd DIR] [--output DIR] [--include-raw]")
+	fmt.Println("  agent-handoff discover [--cwd DIR] [--limit N] [--format json|table]")
+	fmt.Println("  agent-handoff export --source codex (--session-id ID | --session-name NAME) [--cwd DIR] [--output DIR] [--include-raw]")
 	fmt.Println("  agent-handoff inject [--cwd DIR] ITEMS_FILE_OR_BUNDLE")
 	fmt.Println("  agent-handoff import-grok [--cwd DIR] GROK_SESSION_DIR")
 	fmt.Println("  agent-handoff import-codex [--cwd DIR] CODEX_ROLLOUT_OR_BUNDLE")

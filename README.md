@@ -85,7 +85,14 @@ go run ./cmd/agent-handoff export \
   --output .handoff/bundles/session-1
 ```
 
-`export` 通过 Codex App Server 的 `thread/list` 查找会话，再读取其 rollout path；`--session-id` 同时接受 thread ID 和 session ID。当前只有 Codex Desktop 支持自动发现，Grok/Claude 仍使用已知目录或文件的 `capture`。
+`export` 通过 Codex App Server 的 `thread/list` 查找会话，再读取其 rollout path；`--session-id` 同时接受 thread ID 和 session ID。也可以先查看名称映射，再按唯一名称导出：
+
+```bash
+go run ./cmd/agent-handoff discover --cwd /path/to/project --format table
+go run ./cmd/agent-handoff export --session-name '产品系统开发' --cwd /path/to/project --output .handoff/bundles/product
+```
+
+线程名称必须唯一；重名时命令会拒绝选择并提示使用 ID。当前只有 Codex Desktop 支持自动发现，Grok/Claude 仍使用已知目录或文件的 `capture`。
 
 恢复到 Codex：
 

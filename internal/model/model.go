@@ -111,6 +111,7 @@ type RepositorySnapshot struct {
 type SourceSession struct {
 	SchemaVersion string             `json:"schema_version"`
 	ID            string             `json:"id"`
+	Name          string             `json:"name,omitempty"`
 	Harness       AgentHarness       `json:"agent_harness"`
 	SessionPath   string             `json:"session_path,omitempty"`
 	CWD           string             `json:"cwd,omitempty"`
