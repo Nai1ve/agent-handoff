@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-handoff/internal/capture"
+	"agent-handoff/internal/claude"
 	"agent-handoff/internal/codex"
 	"agent-handoff/internal/doctor"
 	"agent-handoff/internal/grok"
@@ -36,6 +37,8 @@ func main() {
 		runImportGrok(os.Args[2:])
 	case "import-codex":
 		runImportCodex(os.Args[2:])
+	case "import-claude":
+		runImportClaude(os.Args[2:])
 	case "capture-codex":
 		runCaptureCodex(os.Args[2:])
 	case "register-project":
@@ -118,7 +121,16 @@ func runImportGrok(args []string) {
 		prompt = ""
 	}
 	targetAdapter := codex.Adapter{Client: client}
-	target, err = targetAdapter.Restore(context.Background(), target, normalized, prompt)
+	prepared, err := targetAdapter.Prepare(context.Background(), target, normalized, model.RestoreOptions{
+		Mode:   model.RestoreModeNative,
+		Prompt: prompt,
+		Title:  *title,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "prepare converted Grok session: %v\n", err)
+		os.Exit(1)
+	}
+	target, err = targetAdapter.Restore(context.Background(), prepared)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "restore converted Grok session: %v\n", err)
 		os.Exit(1)
@@ -197,9 +209,102 @@ func runImportCodex(args []string) {
 	if *noContinue {
 		prompt = ""
 	}
-	target, err = (codex.Adapter{Client: client}).Restore(context.Background(), target, normalized, prompt)
+	targetAdapter := codex.Adapter{Client: client}
+	prepared, err := targetAdapter.Prepare(context.Background(), target, normalized, model.RestoreOptions{
+		Mode:   model.RestoreModeNative,
+		Prompt: prompt,
+		Title:  *title,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "prepare Codex session: %v\n", err)
+		os.Exit(1)
+	}
+	target, err = targetAdapter.Restore(context.Background(), prepared)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "restore Codex session: %v\n", err)
+		os.Exit(1)
+	}
+	now := time.Now().UTC()
+	manifest := model.HandoffManifest{
+		SchemaVersion: "1",
+		HandoffID:     fmt.Sprintf("%s-%d", source.ID, now.UnixNano()),
+		Status:        target.Status,
+		Source:        source,
+		Target:        target,
+		Stats: model.HandoffStats{
+			SourceRecords:   source.RecordCount,
+			NormalizedItems: len(normalized),
+			InjectedItems:   target.InjectedItems,
+			SkippedRecords:  source.RecordCount - len(normalized),
+		},
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	data, err := json.MarshalIndent(map[string]any{"manifest": manifest}, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "encode import result: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(string(data))
+}
+
+func runImportClaude(args []string) {
+	flags := flag.NewFlagSet("import-claude", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	cwd := flags.String("cwd", "", "working directory for the new Codex thread")
+	title := flags.String("title", "", "title for the restored target session")
+	continuePrompt := flags.String("continue-prompt", defaultRestorePrompt, "prompt for the first real turn after importing")
+	noContinue := flags.Bool("no-continue", false, "only inject items; do not start a model turn")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if flags.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff import-claude [--cwd DIR] CLAUDE_SESSION_JSONL")
+		os.Exit(2)
+	}
+
+	source, normalized, err := (claude.Adapter{}).Load(context.Background(), flags.Arg(0))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "load Claude Code session: %v\n", err)
+		os.Exit(1)
+	}
+	if *cwd == "" {
+		*cwd = source.CWD
+	}
+	if *cwd == "" {
+		fmt.Fprintln(os.Stderr, "source session has no working directory; pass --cwd DIR")
+		os.Exit(2)
+	}
+	client, err := codex.NewClient()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	target := model.TargetSession{
+		SchemaVersion: "1",
+		Harness:       codex.Adapter{}.AgentHarness(),
+		ProjectPath:   *cwd,
+		Machine:       model.CurrentMachineSnapshot(),
+		Title:         *title,
+		Adapter:       fmt.Sprintf("%s-to-%s", source.Harness, codex.Adapter{}.AgentHarness()),
+	}
+	prompt := *continuePrompt
+	if *noContinue {
+		prompt = ""
+	}
+	targetAdapter := codex.Adapter{Client: client}
+	prepared, err := targetAdapter.Prepare(context.Background(), target, normalized, model.RestoreOptions{
+		Mode:   model.RestoreModeNative,
+		Prompt: prompt,
+		Title:  *title,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "prepare Claude Code session: %v\n", err)
+		os.Exit(1)
+	}
+	target, err = targetAdapter.Restore(context.Background(), prepared)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "restore Claude Code session: %v\n", err)
 		os.Exit(1)
 	}
 	now := time.Now().UTC()
@@ -372,6 +477,7 @@ func printUsage() {
 	fmt.Println("  agent-handoff inject [--cwd DIR] ITEMS_FILE_OR_BUNDLE")
 	fmt.Println("  agent-handoff import-grok [--cwd DIR] GROK_SESSION_DIR")
 	fmt.Println("  agent-handoff import-codex [--cwd DIR] CODEX_ROLLOUT_OR_BUNDLE")
+	fmt.Println("  agent-handoff import-claude [--cwd DIR] CLAUDE_SESSION_JSONL")
 	fmt.Println("  agent-handoff capture-codex [--output DIR] CODEX_ROLLOUT_OR_BUNDLE")
 	fmt.Println("  agent-handoff register-project --cwd DIR --thread-id THREAD_ID")
 }

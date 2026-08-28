@@ -12,8 +12,13 @@ func TestAgentHarnessValues(t *testing.T) {
 			t.Fatalf("expected valid harness %q", value)
 		}
 	}
-	if _, err := ParseAgentHarness("claude-code"); err == nil {
-		t.Fatal("expected unsupported harness error before adapter is implemented")
+	for _, value := range []AgentHarness{AgentHarnessClaudeCodeCLI, AgentHarnessOpenCodeCLI} {
+		if _, err := ParseAgentHarness(string(value)); err != nil {
+			t.Fatalf("expected planned harness to parse: %q: %v", value, err)
+		}
+	}
+	if _, err := ParseAgentHarness("unknown"); err == nil {
+		t.Fatal("expected unsupported harness error")
 	}
 }
 

@@ -9,9 +9,9 @@ import (
 
 func TestRenderItems(t *testing.T) {
 	items, err := RenderItems([]model.NormalizedItem{
-		{Kind: model.ItemKindMessage, Role: model.RoleSystem, Content: []model.ContentPart{{Type: "text", Text: "rules"}}},
-		{Kind: model.ItemKindMessage, Role: model.RoleAssistant, Content: []model.ContentPart{{Type: "text", Text: "answer"}}},
-		{Kind: model.ItemKindToolResult, Role: model.RoleTool, Content: []model.ContentPart{{Type: "text", Text: "result"}}},
+		{Kind: model.ItemKindMessage, Role: model.RoleSystem, Content: []model.ContentPart{{Kind: model.ContentKindText, Text: "rules"}}},
+		{Kind: model.ItemKindMessage, Role: model.RoleAssistant, Content: []model.ContentPart{{Kind: model.ContentKindText, Text: "answer"}}},
+		{Kind: model.ItemKindToolResult, Role: model.RoleTool, Content: []model.ContentPart{{Kind: model.ContentKindText, Text: "result"}}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +41,7 @@ func TestRenderItems(t *testing.T) {
 }
 
 func TestRenderItemsRejectsUnsupportedItem(t *testing.T) {
-	_, err := RenderItems([]model.NormalizedItem{{Role: model.RoleTool, Content: []model.ContentPart{{Type: "text", Text: "tool"}}}})
+	_, err := RenderItems([]model.NormalizedItem{{Role: model.RoleTool, Content: []model.ContentPart{{Kind: model.ContentKindText, Text: "tool"}}}})
 	if err == nil {
 		t.Fatal("expected unsupported role error")
 	}

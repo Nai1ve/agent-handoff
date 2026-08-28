@@ -148,6 +148,7 @@ func normalizeSourceRecords(records []json.RawMessage) (sessionMetadata, []model
 			continue
 		}
 		item.Sequence = len(items) + 1
+		item.Timestamp = envelope.Timestamp
 		items = append(items, item)
 	}
 	return metadata, items, sourceRecords, startedAt, updatedAt
@@ -205,7 +206,7 @@ func normalizeResponseItem(raw json.RawMessage, sourceIndex int, sourceType stri
 	base := model.NormalizedItem{
 		ID:     fmt.Sprintf("codex-record-%d", sourceIndex),
 		Kind:   model.ItemKindEvent,
-		Source: model.SourceRecordRef{Index: sourceIndex, Type: sourceType},
+		Source: model.SourceRecordRef{Index: sourceIndex, Line: sourceIndex, RecordType: sourceType, Type: sourceType},
 	}
 
 	switch header.Type {
@@ -224,7 +225,7 @@ func normalizeResponseItem(raw json.RawMessage, sourceIndex int, sourceType stri
 		}
 		base.Kind = model.ItemKindMessage
 		base.Role = role
-		base.Content = []model.ContentPart{{Type: "text", Text: text}}
+		base.Content = []model.ContentPart{{Kind: model.ContentKindText, Text: text}}
 		return base, true
 	case "custom_tool_call":
 		var call codexToolCall
@@ -243,7 +244,8 @@ func normalizeResponseItem(raw json.RawMessage, sourceIndex int, sourceType stri
 		base.Role = model.RoleAssistant
 		base.ToolCallID = call.CallID
 		base.ToolName = call.Name
-		base.Content = []model.ContentPart{{Type: "text", Text: text}}
+		base.ToolCall = &model.ToolCall{ID: call.CallID, Name: call.Name, Arguments: append(json.RawMessage(nil), arguments...)}
+		base.Content = []model.ContentPart{{Kind: model.ContentKindText, Text: text}}
 		return base, true
 	case "custom_tool_call_output":
 		var output codexToolOutput
@@ -257,7 +259,11 @@ func normalizeResponseItem(raw json.RawMessage, sourceIndex int, sourceType stri
 		base.Kind = model.ItemKindToolResult
 		base.Role = model.RoleTool
 		base.ToolCallID = output.CallID
-		base.Content = []model.ContentPart{{Type: "text", Text: text}}
+		base.ToolResult = &model.ToolResult{
+			ToolCallID: output.CallID,
+			Content:    []model.ContentPart{{Kind: model.ContentKindText, Text: text}},
+		}
+		base.Content = []model.ContentPart{{Kind: model.ContentKindText, Text: text}}
 		return base, true
 	case "reasoning":
 		var reasoning codexReasoning
@@ -270,21 +276,24 @@ func normalizeResponseItem(raw json.RawMessage, sourceIndex int, sourceType stri
 		}
 		base.Kind = model.ItemKindReasoning
 		base.Role = model.RoleAssistant
-		base.Content = []model.ContentPart{{Type: "text", Text: text}}
+		base.Reasoning = &model.Reasoning{Summary: text}
+		base.Content = []model.ContentPart{{Kind: model.ContentKindText, Text: text}}
 		return base, true
 	default:
 		// Keep unknown response items as auditable text in the MVP. The raw
 		// source path in SourceSession remains the lossless fallback.
 		base.Role = model.RoleUser
-		base.Content = []model.ContentPart{{Type: "text", Text: "[Imported Codex event]\n" + string(raw)}}
+		base.Content = []model.ContentPart{{Kind: model.ContentKindText, Text: "[Imported Codex event]\n" + string(raw)}}
 		return base, true
 	}
 }
 
 func parseRole(value string) model.Role {
 	switch value {
-	case "system", "developer":
+	case "system":
 		return model.RoleSystem
+	case "developer":
+		return model.RoleDeveloper
 	case "user":
 		return model.RoleUser
 	case "assistant":

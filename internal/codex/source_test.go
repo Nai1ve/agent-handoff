@@ -35,11 +35,20 @@ func TestAdapterLoadBundle(t *testing.T) {
 	if items[2].Kind != "tool_call" || items[2].ToolName != "read_file" {
 		t.Fatalf("unexpected tool call: %+v", items[2])
 	}
+	if items[2].ToolCall == nil || string(items[2].ToolCall.Arguments) != `{"path":"README.md"}` {
+		t.Fatalf("structured tool call was not preserved: %+v", items[2].ToolCall)
+	}
 	if items[3].Kind != "tool_result" || items[3].ToolCallID != "call-1" {
 		t.Fatalf("unexpected tool output: %+v", items[3])
 	}
+	if items[3].ToolResult == nil || items[3].ToolResult.ToolCallID != "call-1" {
+		t.Fatalf("structured tool result was not preserved: %+v", items[3].ToolResult)
+	}
 	if items[4].Kind != "reasoning" {
 		t.Fatalf("unexpected reasoning: %+v", items[4])
+	}
+	if items[4].Reasoning == nil || items[4].Reasoning.Summary != "checking" {
+		t.Fatalf("structured reasoning was not preserved: %+v", items[4].Reasoning)
 	}
 }
 

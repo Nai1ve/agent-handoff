@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"runtime"
@@ -12,14 +13,18 @@ import (
 type AgentHarness string
 
 const (
-	AgentHarnessCodexDesktop AgentHarness = "codex-desktop"
-	AgentHarnessCodexCLI     AgentHarness = "codex-cli"
-	AgentHarnessGrokBuild    AgentHarness = "grok-build"
+	AgentHarnessCodexDesktop  AgentHarness = "codex-desktop"
+	AgentHarnessCodexCLI      AgentHarness = "codex-cli"
+	AgentHarnessGrokBuild     AgentHarness = "grok-build"
+	AgentHarnessClaudeCodeCLI AgentHarness = "claude-code-cli"
+	AgentHarnessOpenCodeCLI   AgentHarness = "opencode-cli"
 )
 
 func (h AgentHarness) Valid() bool {
 	switch h {
 	case AgentHarnessCodexDesktop, AgentHarnessCodexCLI, AgentHarnessGrokBuild:
+		return true
+	case AgentHarnessClaudeCodeCLI, AgentHarnessOpenCodeCLI:
 		return true
 	default:
 		return false
@@ -55,9 +60,27 @@ type Role string
 
 const (
 	RoleSystem    Role = "system"
+	RoleDeveloper Role = "developer"
 	RoleUser      Role = "user"
 	RoleAssistant Role = "assistant"
 	RoleTool      Role = "tool"
+)
+
+type ContentKind string
+
+const (
+	ContentKindText  ContentKind = "text"
+	ContentKindImage ContentKind = "image"
+	ContentKindFile  ContentKind = "file"
+	ContentKindJSON  ContentKind = "json"
+)
+
+type RestoreMode string
+
+const (
+	RestoreModeNative     RestoreMode = "native"
+	RestoreModePromptFile RestoreMode = "prompt-file"
+	RestoreModeManual     RestoreMode = "manual"
 )
 
 type HandoffStatus string
@@ -100,28 +123,88 @@ type SourceSession struct {
 }
 
 type ContentPart struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
-	URI  string `json:"uri,omitempty"`
+	Kind      ContentKind     `json:"kind"`
+	Text      string          `json:"text,omitempty"`
+	URI       string          `json:"uri,omitempty"`
+	MediaType string          `json:"media_type,omitempty"`
+	Name      string          `json:"name,omitempty"`
+	Data      json.RawMessage `json:"data,omitempty"`
 }
 
 type SourceRecordRef struct {
-	Index int    `json:"index"`
+	Artifact   string `json:"artifact,omitempty"`
+	RecordID   string `json:"record_id,omitempty"`
+	RecordType string `json:"record_type,omitempty"`
+	Line       int    `json:"line,omitempty"`
+	// Deprecated compatibility fields. New adapters should use Artifact,
+	// RecordID, RecordType and Line.
+	Index int    `json:"index,omitempty"`
 	Type  string `json:"type,omitempty"`
 	ID    string `json:"id,omitempty"`
+}
+
+type ToolCall struct {
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments,omitempty"`
+}
+
+type ToolResult struct {
+	ToolCallID string        `json:"tool_call_id"`
+	IsError    bool          `json:"is_error,omitempty"`
+	ExitCode   *int          `json:"exit_code,omitempty"`
+	Content    []ContentPart `json:"content,omitempty"`
+}
+
+type Reasoning struct {
+	Summary string `json:"summary,omitempty"`
 }
 
 type NormalizedItem struct {
 	ID         string          `json:"id"`
 	Sequence   int             `json:"sequence"`
+	TurnID     string          `json:"turn_id,omitempty"`
 	Kind       ItemKind        `json:"kind"`
 	Role       Role            `json:"role,omitempty"`
 	Content    []ContentPart   `json:"content,omitempty"`
-	ToolCallID string          `json:"tool_call_id,omitempty"`
-	ToolName   string          `json:"tool_name,omitempty"`
+	ToolCall   *ToolCall       `json:"tool_call,omitempty"`
+	ToolResult *ToolResult     `json:"tool_result,omitempty"`
+	Reasoning  *Reasoning      `json:"reasoning,omitempty"`
 	Timestamp  time.Time       `json:"timestamp,omitempty"`
 	Source     SourceRecordRef `json:"source"`
 	RawRef     string          `json:"raw_ref,omitempty"`
+	// Deprecated compatibility fields. New adapters should populate the
+	// structured ToolCall or ToolResult fields instead.
+	ToolCallID string `json:"tool_call_id,omitempty"`
+	ToolName   string `json:"tool_name,omitempty"`
+}
+
+type AdapterCapabilities struct {
+	NativeRestore       bool `json:"native_restore"`
+	PromptFileRestore   bool `json:"prompt_file_restore"`
+	ToolCalls           bool `json:"tool_calls"`
+	Attachments         bool `json:"attachments"`
+	TurnVerification    bool `json:"turn_verification"`
+	ProjectRegistration bool `json:"project_registration"`
+}
+
+type RestoreOptions struct {
+	Mode      RestoreMode `json:"mode,omitempty"`
+	Prompt    string      `json:"prompt,omitempty"`
+	Title     string      `json:"title,omitempty"`
+	OutputDir string      `json:"output_dir,omitempty"`
+	DryRun    bool        `json:"dry_run,omitempty"`
+}
+
+type PreparedHandoff struct {
+	Mode        RestoreMode       `json:"mode"`
+	DryRun      bool              `json:"dry_run,omitempty"`
+	Target      TargetSession     `json:"target"`
+	Items       []NormalizedItem  `json:"items,omitempty"`
+	NativeItems []json.RawMessage `json:"native_items,omitempty"`
+	Artifacts   []Artifact        `json:"artifacts,omitempty"`
+	Command     []string          `json:"command,omitempty"`
+	Prompt      string            `json:"prompt,omitempty"`
 }
 
 type VerificationResult struct {

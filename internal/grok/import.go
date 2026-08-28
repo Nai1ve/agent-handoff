@@ -51,7 +51,11 @@ type ImportStats struct {
 
 type chatRecord struct {
 	Type            string          `json:"type"`
+	ID              string          `json:"id,omitempty"`
+	Timestamp       time.Time       `json:"timestamp,omitempty"`
 	Content         json.RawMessage `json:"content"`
+	ToolCallID      string          `json:"tool_call_id,omitempty"`
+	IsError         bool            `json:"is_error,omitempty"`
 	SyntheticReason string          `json:"synthetic_reason,omitempty"`
 	Kind            json.RawMessage `json:"kind,omitempty"`
 	Summary         []summaryPart   `json:"summary,omitempty"`
@@ -144,14 +148,38 @@ func NormalizeChatHistory(history []json.RawMessage) ([]model.NormalizedItem, Im
 			stats.SkippedTypes[record.Type]++
 			continue
 		}
-		items = append(items, model.NormalizedItem{
-			ID:       fmt.Sprintf("grok-record-%d", index+1),
-			Sequence: len(items) + 1,
-			Kind:     kind,
-			Role:     role,
-			Content:  []model.ContentPart{{Type: "text", Text: text}},
-			Source:   model.SourceRecordRef{Index: index + 1, Type: record.Type},
-		})
+		item := model.NormalizedItem{
+			ID:        fmt.Sprintf("grok-record-%d", index+1),
+			Sequence:  len(items) + 1,
+			Kind:      kind,
+			Role:      role,
+			Content:   []model.ContentPart{{Kind: model.ContentKindText, Text: text}},
+			Timestamp: record.Timestamp,
+			Source:    model.SourceRecordRef{Index: index + 1, Line: index + 1, RecordID: record.ID, RecordType: record.Type, Type: record.Type, ID: record.ID},
+		}
+		switch kind {
+		case model.ItemKindToolCall:
+			if len(record.ToolCalls) > 0 {
+				call := record.ToolCalls[0]
+				item.ToolCall = &model.ToolCall{
+					ID:        call.ID,
+					Name:      call.Name,
+					Arguments: append(json.RawMessage(nil), call.Arguments...),
+				}
+				item.ToolCallID = call.ID
+				item.ToolName = call.Name
+			}
+		case model.ItemKindToolResult:
+			item.ToolResult = &model.ToolResult{
+				ToolCallID: record.ToolCallID,
+				IsError:    record.IsError,
+				Content:    []model.ContentPart{{Kind: model.ContentKindText, Text: text}},
+			}
+			item.ToolCallID = record.ToolCallID
+		case model.ItemKindReasoning:
+			item.Reasoning = &model.Reasoning{Summary: text}
+		}
+		items = append(items, item)
 	}
 	stats.ConvertedItems = len(items)
 	return items, stats, nil

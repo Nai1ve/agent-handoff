@@ -22,8 +22,9 @@ Git 能保存代码、分支和提交，但不能完整保存“这个 Agent 为
 
 - Grok -> Codex：读取 Grok session，转换为 Codex items，并恢复到指定项目。
 - `grok-build` -> `codex-desktop`：当前用于验证 harness 间迁移的第一条真实适配器链路。
-- 统一适配器链路：`SourceAdapter` 负责读取和归一化，`TargetAdapter` 负责渲染和恢复。
+- 统一适配器链路：`SourceAdapter` 负责读取和归一化，`TargetAdapter` 通过 `Prepare` 生成可审计的目标输入，再由 `Restore` 执行恢复。
 - `codex-desktop` -> `codex-desktop`：读取 rollout JSONL 或 bundle，转换为统一 item，创建新 Codex thread 并注入。
+- Claude Code -> normalized items：读取 Claude Code 项目 session JSONL，保留 text、thinking、tool_use 和 tool_result 的结构化信息。
 - Codex App Server：`thread/start`、`thread/inject_items`、`turn/start` 和 `turn/completed`。
 - Codex Desktop 项目登记：将恢复线程绑定到本机已有项目。
 - Go 标准库实现：当前不依赖第三方 Go 包。
@@ -33,7 +34,7 @@ Git 能保存代码、分支和提交，但不能完整保存“这个 Agent 为
 ## 核心概念
 
 - **Harness**：承载 Agent 运行时、会话、工具调用和项目上下文的工具，例如 Codex、Claude Code、OpenCode、Grok 等。
-- **AgentHarness**：统一标识 Agent 和运行面。当前枚举值为 `codex-desktop`、`codex-cli`、`grok-build`；Codex 的 Desktop/CLI 通过值的后缀区分。
+- **AgentHarness**：统一标识 Agent 和运行面。当前枚举值为 `codex-desktop`、`codex-cli`、`grok-build`、`claude-code-cli`、`opencode-cli`；Codex 的 Desktop/CLI 通过值的后缀区分。
 - **Source**：产生上下文的 Agent、机器和会话。
 - **Target**：接收上下文的 Agent、机器、项目和新会话。
 - **Adapter**：某个源 harness 到目标 harness 的格式转换和恢复实现。
@@ -47,7 +48,11 @@ Git 能保存代码、分支和提交，但不能完整保存“这个 Agent 为
 - `TargetSession`：目标 Agent Harness、项目、机器、thread 和恢复验证。
 - `HandoffManifest`：一次交接的源、目标、产物、统计、状态和时间。
 
-适配器只负责两件事：把源会话转换为 `NormalizedItem`，以及把 `NormalizedItem` 渲染成目标 harness 的输入。机器切换和 harness 切换因此共享同一份 manifest，而不是各做一套流程。
+适配器只负责两件事：把源会话转换为 `NormalizedItem`，以及把 `NormalizedItem` 准备并恢复到目标 harness。目标端的 `Prepare` 只做能力校验和渲染，`Restore` 才执行外部写入；机器切换和 harness 切换因此共享同一份 manifest，而不是各做一套流程。
+
+没有稳定原生恢复 API 的 harness 可以先使用通用 `prompt-file` 目标端。它会把完整历史写入 Markdown，并通过 `TargetSession` 记录文件路径、注入条数和校验结果；后续再替换为具体 harness 的原生或 CLI 恢复。
+
+OpenCode 的接入方案暂不实现，接口和实施清单见 [`docs/opencode-adapter.md`](docs/opencode-adapter.md)。拿到实际导出文件或确认官方 API 后，直接实现 `SourceAdapter`/`TargetAdapter` 即可，不需要修改核心模型。
 
 核心边界是：源 Agent 的私有数据库和 Desktop 索引不是可移植格式。跨机器恢复应通过 adapter 和公开接口完成，不把 `state_5.sqlite` 或 Desktop 私有状态当成 handoff 数据。
 
@@ -140,8 +145,8 @@ skills/agent-handoff/SKILL.md
 - [x] 建立统一的 `SourceSession`、`NormalizedItem`、`TargetSession` 和 `HandoffManifest` 模型。
 - [ ] 完善 Grok -> Codex 适配器，覆盖附件、图片、错误和不完整尾记录（当前 MVP 已保留文本、system、reasoning、tool call 和 tool result）。
 - [x] 增加 Codex -> Codex 的 capture、bundle 和 restore 命令（`capture-codex`、`import-codex` 和 `inject`）。
-- [ ] 增加 Claude Code session 的发现、读取和 Codex 导入。
-- [ ] 增加 OpenCode session 的发现、读取和 Codex 导入。
+- [x] 增加 Claude Code session 的读取和规范化；Codex 导入命令接入仍待补齐。
+- [ ] 增加 OpenCode session 的发现、读取和 Codex 导入（实现步骤已记录在 `docs/opencode-adapter.md`）。
 - [ ] 调研并接入其他主流 harness，例如 Gemini CLI、Cursor/Agent、Cline 等；没有稳定格式时保留原始文件并明确标记实验性。
 - [ ] 建立反向适配器接口：Codex -> Grok、Codex -> Claude Code、Codex -> OpenCode。
 - [ ] 为每个方向记录能力矩阵：文本、工具调用、工具结果、附件、图片、思考记录、并行任务和恢复能力。

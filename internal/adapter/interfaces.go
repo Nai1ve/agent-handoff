@@ -2,7 +2,6 @@ package adapter
 
 import (
 	"context"
-	"encoding/json"
 
 	"agent-handoff/internal/model"
 )
@@ -14,6 +13,7 @@ type SourceAdapter interface {
 
 type TargetAdapter interface {
 	AgentHarness() model.AgentHarness
-	Render([]model.NormalizedItem) ([]json.RawMessage, error)
-	Restore(context.Context, model.TargetSession, []model.NormalizedItem, string) (model.TargetSession, error)
+	Capabilities() model.AdapterCapabilities
+	Prepare(context.Context, model.TargetSession, []model.NormalizedItem, model.RestoreOptions) (model.PreparedHandoff, error)
+	Restore(context.Context, model.PreparedHandoff) (model.TargetSession, error)
 }
