@@ -6,6 +6,19 @@ Git 能保存代码、分支和提交，但不能完整保存“这个 Agent 为
 
 ## 当前状态
 
+### 第一阶段：暴力迁移 MVP（已完成）
+
+第一阶段已经完成了“读取源会话 -> 规范化 -> 创建目标会话 -> 完整注入 -> 验证”的核心链路。当前支持范围如下：
+
+| 来源 | 目标 | 状态 | 方式 |
+| --- | --- | --- | --- |
+| Codex Desktop/CLI | Codex Desktop | 已完成 | Codex App Server 原生注入 |
+| Grok Build | Codex Desktop | 已完成 | 规范化后通过 Codex App Server 注入 |
+| Claude Code | Codex Desktop | 已完成 | 读取 Claude JSONL 后通过 Codex App Server 注入 |
+| Codex/Grok/Claude | Grok Build、Claude Code、OpenCode | 已完成 | 生成完整 Markdown prompt-file |
+
+这里的“已完成”指完整注入 MVP 可用，不代表已经完成摘要、裁剪、去重或所有附件类型。OpenCode 不实现私有 session 格式，只提供通用 prompt-file 目标；接入边界保留在 [`docs/opencode-adapter.md`](docs/opencode-adapter.md)。
+
 当前版本是 CLI-first 的 MVP，优先验证完整链路：
 
 ```text
@@ -29,7 +42,56 @@ Git 能保存代码、分支和提交，但不能完整保存“这个 Agent 为
 - Codex Desktop 项目登记：将恢复线程绑定到本机已有项目。
 - Go 标准库实现：当前不依赖第三方 Go 包。
 
+已提供的迁移命令：
+
+- `import-grok`：Grok Build -> Codex Desktop。
+- `import-codex`：Codex rollout/bundle -> Codex Desktop。
+- `import-claude`：Claude Code session JSONL -> Codex Desktop。
+- `capture-codex`：生成可跨机器传输的 Codex bundle。
+- `capture`：将 Codex、Grok 或 Claude 会话打包为 Portable Bundle v2。
+- `restore`：校验 v2 bundle，按能力选择 Codex native 或 prompt-file 恢复，并提供幂等、冲突保护和 dry-run。
+- `capabilities`：输出已注册方向的 JSON 或 Markdown 能力矩阵。
+- `inject`：向新的 Codex Desktop thread 注入 bundle 或 items。
+
 当前 MVP 的上下文策略是“完整注入”。它优先保证信息不丢失，不做摘要、裁剪、去重和 token 优化。
+
+### Portable Bundle v2
+
+统一跨机器流程是：
+
+```text
+Source Adapter -> Portable Bundle v2 -> Verify -> Target Registry -> Restore
+```
+
+生成 bundle（默认不包含源机器上的原始会话文件）：
+
+```bash
+go run ./cmd/agent-handoff capture \
+  --source codex \
+  --output .handoff/bundles/session-1 \
+  /path/to/rollout.jsonl
+```
+
+需要保留原始会话作为审计证据时显式添加 `--include-raw`。bundle 固定包含 `manifest.json`、`normalized-items.jsonl` 和 `checksums.txt`；恢复前会校验 schema、路径、符号链接、文件大小、SHA-256、统计和确定性的 `bundle_id`。
+
+恢复到 Codex：
+
+```bash
+go run ./cmd/agent-handoff restore \
+  --bundle .handoff/bundles/session-1 \
+  --target codex \
+  --cwd /path/to/target-project
+```
+
+恢复到 Grok、Claude Code 或 OpenCode 时，默认生成：
+`<project>/.handoff/local/context/<bundle-id>.md`。该目录和恢复 journal 位于 `.handoff/local/`，只写入 `.git/info/exclude`，不会进入 Git index。`--dry-run` 只校验和规划，不创建 thread、prompt 文件、journal 或 lock；`--force` 仅跳过成功结果复用，活动 lock 仍会阻止并发恢复。
+
+查看能力矩阵：
+
+```bash
+go run ./cmd/agent-handoff capabilities --format markdown
+go run ./cmd/agent-handoff capabilities --source codex --target opencode --format json
+```
 
 ## 核心概念
 
@@ -80,6 +142,17 @@ go run ./cmd/agent-handoff import-grok \
 ```
 
 命令会输出统一的 `HandoffManifest`；线程和项目位于 `manifest.target`，恢复检查位于 `manifest.target.verification`，转换统计位于 `manifest.stats`。它不会修改 Grok 原始会话目录。
+
+### Claude Code -> Codex
+
+```bash
+go run ./cmd/agent-handoff import-claude \
+  --cwd /path/to/target-project \
+  --continue-prompt '已恢复 Claude Code 上下文。请确认已读取并总结当前状态，不要修改文件。' \
+  /Users/naive/.claude/projects/<encoded-cwd>/<session-id>.jsonl
+```
+
+Claude Code 会话是只读输入；命令将 `text`、`thinking`、`tool_use` 和 `tool_result` 规范化后，通过 Codex App Server 创建新 thread。需要只注入、不启动确认 turn 时添加 `--no-continue`。
 
 ### Codex bundle -> Codex
 
@@ -138,20 +211,20 @@ skills/agent-handoff/SKILL.md
 
 ## 路线图与 Todo
 
-### P0：主流 Harness 的完整暴力迁移
+### P0：主流 Harness 的完整暴力迁移（第一阶段已完成，持续扩展）
 
 目标是先覆盖格式和恢复链路，不追求 token 效率。每个适配器都必须保留原始证据，并提供可重复的转换统计和恢复验证。
 
 - [x] 建立统一的 `SourceSession`、`NormalizedItem`、`TargetSession` 和 `HandoffManifest` 模型。
-- [ ] 完善 Grok -> Codex 适配器，覆盖附件、图片、错误和不完整尾记录（当前 MVP 已保留文本、system、reasoning、tool call 和 tool result）。
+- [x] 完成 Grok -> Codex 的文本、system、reasoning、tool call 和 tool result 暴力迁移；附件、图片和更细的错误记录仍待补齐。
 - [x] 增加 Codex -> Codex 的 capture、bundle 和 restore 命令（`capture-codex`、`import-codex` 和 `inject`）。
-- [x] 增加 Claude Code session 的读取和规范化；Codex 导入命令接入仍待补齐。
+- [x] 增加 Claude Code session 的读取、规范化和 Codex 导入命令。
 - [ ] 增加 OpenCode session 的发现、读取和 Codex 导入（实现步骤已记录在 `docs/opencode-adapter.md`）。
 - [ ] 调研并接入其他主流 harness，例如 Gemini CLI、Cursor/Agent、Cline 等；没有稳定格式时保留原始文件并明确标记实验性。
-- [ ] 建立反向适配器接口：Codex -> Grok、Codex -> Claude Code、Codex -> OpenCode。
-- [ ] 为每个方向记录能力矩阵：文本、工具调用、工具结果、附件、图片、思考记录、并行任务和恢复能力。
-- [ ] 支持跨机器 bundle 导出、导入、校验和、版本号和幂等恢复。
-- [ ] 增加 `dry-run`、冲突检测和重复导入保护。
+- [x] 建立反向适配器接口：Codex -> Grok、Codex -> Claude Code、Codex -> OpenCode（统一 prompt-file；不写私有格式）。
+- [x] 为已注册方向记录能力矩阵：文本、工具调用、思考记录、附件、恢复和验证能力。
+- [x] 支持 Portable Bundle v2 导出、导入、校验和、版本号和确定性 `bundle_id`。
+- [x] 增加 `dry-run`、Git remote/commit 冲突检测、journal、原子 lock 和重复导入保护。
 
 ### P1：更优雅、更省 Token 的上下文迁移
 

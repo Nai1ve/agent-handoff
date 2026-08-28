@@ -193,7 +193,10 @@ type RestoreOptions struct {
 	Prompt    string      `json:"prompt,omitempty"`
 	Title     string      `json:"title,omitempty"`
 	OutputDir string      `json:"output_dir,omitempty"`
-	DryRun    bool        `json:"dry_run,omitempty"`
+	// OutputFileName lets the orchestrator give generated artifacts a stable,
+	// bundle-specific name without coupling the target adapter to bundles.
+	OutputFileName string `json:"output_file_name,omitempty"`
+	DryRun         bool   `json:"dry_run,omitempty"`
 }
 
 type PreparedHandoff struct {

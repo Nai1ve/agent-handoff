@@ -9,12 +9,16 @@ import (
 	"path/filepath"
 	"time"
 
+	"agent-handoff/internal/adapter"
 	"agent-handoff/internal/capture"
 	"agent-handoff/internal/claude"
 	"agent-handoff/internal/codex"
 	"agent-handoff/internal/doctor"
 	"agent-handoff/internal/grok"
 	"agent-handoff/internal/model"
+	"agent-handoff/internal/registry"
+	"agent-handoff/internal/repository"
+	"agent-handoff/internal/restore"
 	"agent-handoff/internal/session"
 )
 
@@ -41,6 +45,12 @@ func main() {
 		runImportClaude(os.Args[2:])
 	case "capture-codex":
 		runCaptureCodex(os.Args[2:])
+	case "capture":
+		runCapture(os.Args[2:])
+	case "restore":
+		runRestore(os.Args[2:])
+	case "capabilities":
+		runCapabilities(os.Args[2:])
 	case "register-project":
 		runRegisterProject(os.Args[2:])
 	default:
@@ -370,6 +380,172 @@ func runCaptureCodex(args []string) {
 	fmt.Println(string(data))
 }
 
+func runCapture(args []string) {
+	flags := flag.NewFlagSet("capture", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	sourceName := flags.String("source", "", "source harness: codex, grok, or claude")
+	output := flags.String("output", "", "portable bundle output directory")
+	includeRaw := flags.Bool("include-raw", false, "include raw source files as optional evidence")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *sourceName == "" || flags.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff capture --source codex|grok|claude [--output DIR] [--include-raw] INPUT")
+		os.Exit(2)
+	}
+	sourceHarness, err := registry.ParseHarness(*sourceName)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "parse source harness: %v\n", err)
+		os.Exit(2)
+	}
+	sourceAdapter, err := registry.Source(sourceHarness)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve source adapter: %v\n", err)
+		os.Exit(1)
+	}
+	source, items, err := sourceAdapter.Load(context.Background(), flags.Arg(0))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "capture source session: %v\n", err)
+		os.Exit(1)
+	}
+	if snapshot, snapshotErr := repository.Snapshot(context.Background(), source.CWD); snapshotErr == nil {
+		source.Repository = snapshot
+	}
+	if *output == "" {
+		now := time.Now().UTC().Format("20060102T150405Z")
+		*output = filepath.Join(".handoff", "bundles", source.ID, now)
+	}
+	manifest, err := capture.WritePortableBundle(*output, source, items, flags.Arg(0), *includeRaw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "write portable bundle: %v\n", err)
+		os.Exit(1)
+	}
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "encode capture result: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(string(data))
+}
+
+func runRestore(args []string) {
+	flags := flag.NewFlagSet("restore", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	bundlePath := flags.String("bundle", "", "portable bundle directory")
+	targetName := flags.String("target", "", "target harness")
+	cwd := flags.String("cwd", "", "target project working directory")
+	mode := flags.String("mode", "auto", "restore mode: auto, native, prompt-file, or manual")
+	prompt := flags.String("continue-prompt", "", "optional prompt for a real target turn")
+	title := flags.String("title", "", "title for the restored target session")
+	outputDir := flags.String("output-dir", "", "prompt-file output directory")
+	dryRun := flags.Bool("dry-run", false, "validate and plan without writing state")
+	force := flags.Bool("force", false, "override a successful journal or existing lock")
+	allowMismatch := flags.Bool("allow-repository-mismatch", false, "allow different source and target remotes")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *bundlePath == "" || *targetName == "" || flags.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff restore --bundle DIR --target HARNESS --cwd DIR [options]")
+		os.Exit(2)
+	}
+	if *cwd == "" {
+		fmt.Fprintln(os.Stderr, "restore requires --cwd DIR")
+		os.Exit(2)
+	}
+	bundle, err := capture.LoadAndVerifyBundle(*bundlePath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "verify bundle: %v\n", err)
+		os.Exit(1)
+	}
+	targetHarness, err := registry.ParseHarness(*targetName)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "parse target harness: %v\n", err)
+		os.Exit(2)
+	}
+	var targetAdapter adapter.TargetAdapter
+	if *dryRun && targetHarness == model.AgentHarnessCodexDesktop {
+		targetAdapter = codex.Adapter{}
+	} else {
+		targetAdapter, err = registry.Target(context.Background(), targetHarness)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "resolve target adapter: %v\n", err)
+			os.Exit(1)
+		}
+	}
+	result, err := restore.Execute(context.Background(), bundle, targetAdapter, restore.Options{
+		TargetHarness:           targetHarness,
+		ProjectPath:             *cwd,
+		Mode:                    parseRestoreMode(*mode),
+		Prompt:                  *prompt,
+		Title:                   *title,
+		OutputDir:               *outputDir,
+		DryRun:                  *dryRun,
+		Force:                   *force,
+		AllowRepositoryMismatch: *allowMismatch,
+	})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "restore bundle: %v\n", err)
+		os.Exit(1)
+	}
+	output := map[string]any{"manifest": result.Manifest, "reused": result.Reused}
+	if result.Prepared.Mode != "" {
+		output["mode"] = result.Prepared.Mode
+		output["artifacts"] = result.Prepared.Artifacts
+	}
+	data, err := json.MarshalIndent(output, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "encode restore result: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(string(data))
+}
+
+func parseRestoreMode(value string) model.RestoreMode {
+	if value == "auto" {
+		return model.RestoreMode("")
+	}
+	return model.RestoreMode(value)
+}
+
+func runCapabilities(args []string) {
+	flags := flag.NewFlagSet("capabilities", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	sourceName := flags.String("source", "", "filter by source harness")
+	targetName := flags.String("target", "", "filter by target harness")
+	format := flags.String("format", "json", "output format: json or markdown")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if flags.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff capabilities [--source HARNESS] [--target HARNESS] [--format json|markdown]")
+		os.Exit(2)
+	}
+	source, err := registry.ParseHarnessOptional(*sourceName)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "parse source harness: %v\n", err)
+		os.Exit(2)
+	}
+	target, err := registry.ParseHarnessOptional(*targetName)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "parse target harness: %v\n", err)
+		os.Exit(2)
+	}
+	switch *format {
+	case "json":
+		data, err := registry.JSON(source, target)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "encode capabilities: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Println(string(data))
+	case "markdown":
+		fmt.Print(registry.Markdown(source, target))
+	default:
+		fmt.Fprintf(os.Stderr, "unsupported capabilities format %q\n", *format)
+		os.Exit(2)
+	}
+}
+
 func runInject(args []string) {
 	flags := flag.NewFlagSet("inject", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
@@ -479,5 +655,8 @@ func printUsage() {
 	fmt.Println("  agent-handoff import-codex [--cwd DIR] CODEX_ROLLOUT_OR_BUNDLE")
 	fmt.Println("  agent-handoff import-claude [--cwd DIR] CLAUDE_SESSION_JSONL")
 	fmt.Println("  agent-handoff capture-codex [--output DIR] CODEX_ROLLOUT_OR_BUNDLE")
+	fmt.Println("  agent-handoff capture --source codex|grok|claude [--output DIR] [--include-raw] INPUT")
+	fmt.Println("  agent-handoff restore --bundle DIR --target HARNESS --cwd DIR [options]")
+	fmt.Println("  agent-handoff capabilities [--source HARNESS] [--target HARNESS] [--format json|markdown]")
 	fmt.Println("  agent-handoff register-project --cwd DIR --thread-id THREAD_ID")
 }

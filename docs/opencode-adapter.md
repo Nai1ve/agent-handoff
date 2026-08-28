@@ -1,6 +1,6 @@
 # OpenCode Adapter Plan
 
-当前不实现 OpenCode Adapter。原因是本机没有可验证的 OpenCode 会话样本，不能根据猜测修改或读取其私有数据库。等拿到实际导出文件、稳定的 JSON/JSONL 格式或官方 API 后，按本文直接实现即可。
+当前不实现 OpenCode Source Adapter，也不实现其私有 native restore 格式。目标端已经注册为通用 prompt-file，因而 Codex/Grok/Claude bundle 可以恢复到 OpenCode 工作目录；拿到实际导出文件、稳定的 JSON/JSONL 格式或官方 API 后，再按本文补充 source 或 native target 即可。
 
 ## Existing Contract
 
@@ -27,6 +27,10 @@ model.AgentHarnessOpenCodeCLI // "opencode-cli"
 ```
 
 不需要为 OpenCode 增加一套不同的模型或两两转换逻辑。
+
+## Current P0 Target
+
+`registry.Target(opencode-cli)` 返回 `promptfile.Adapter`，`restore --target opencode` 的默认模式是 `prompt-file`。文件名固定为 `<bundle-id>.md`，默认目录是 `<project>/.handoff/local/context/`。Restore journal、幂等键、Git remote 冲突检查和 `--dry-run` 与其他目标共用，不依赖 OpenCode 私有状态。
 
 ## Source Adapter
 

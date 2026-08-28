@@ -81,3 +81,30 @@ func TestAdapterRestoreDryRunDoesNotWrite(t *testing.T) {
 		t.Fatalf("dry-run wrote prompt file or returned unexpected stat error: %v", err)
 	}
 }
+
+func TestAdapterUsesRequestedOutputFileName(t *testing.T) {
+	outputDir := t.TempDir()
+	adapter := Adapter{Harness: model.AgentHarnessGrokBuild}
+	prepared, err := adapter.Prepare(context.Background(), model.TargetSession{ProjectPath: outputDir}, []model.NormalizedItem{{
+		Kind:    model.ItemKindMessage,
+		Role:    model.RoleUser,
+		Content: []model.ContentPart{{Kind: model.ContentKindText, Text: "hello"}},
+	}}, model.RestoreOptions{OutputFileName: "bundle-123.md"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(prepared.Artifacts[0].Path) != "bundle-123.md" {
+		t.Fatalf("unexpected output path: %s", prepared.Artifacts[0].Path)
+	}
+}
+
+func TestAdapterRejectsOutputFilePathTraversal(t *testing.T) {
+	_, err := (Adapter{Harness: model.AgentHarnessOpenCodeCLI}).Prepare(context.Background(), model.TargetSession{ProjectPath: t.TempDir()}, []model.NormalizedItem{{
+		Kind:    model.ItemKindMessage,
+		Role:    model.RoleUser,
+		Content: []model.ContentPart{{Kind: model.ContentKindText, Text: "hello"}},
+	}}, model.RestoreOptions{OutputFileName: filepath.Join("..", "escape.md")})
+	if err == nil || !strings.Contains(err.Error(), "plain file name") {
+		t.Fatalf("expected output file name validation error, got %v", err)
+	}
+}

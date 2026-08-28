@@ -72,6 +72,9 @@ func (a Adapter) Prepare(_ context.Context, target model.TargetSession, items []
 	target.Status = model.StatusPlanned
 
 	fileName := a.FileName
+	if options.OutputFileName != "" {
+		fileName = options.OutputFileName
+	}
 	if fileName == "" {
 		fileName = defaultFileName
 	}
