@@ -35,6 +35,8 @@ func main() {
 		runDoctor()
 	case "discover":
 		runDiscover()
+	case "export":
+		runExport(os.Args[2:])
 	case "inject":
 		runInject(os.Args[2:])
 	case "import-grok":
@@ -428,6 +430,89 @@ func runCapture(args []string) {
 	fmt.Println(string(data))
 }
 
+func runExport(args []string) {
+	flags := flag.NewFlagSet("export", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	sourceName := flags.String("source", "codex", "source harness; currently only codex is discoverable")
+	sessionID := flags.String("session-id", "", "Codex thread ID or session ID")
+	cwd := flags.String("cwd", "", "working directory used to search Codex threads")
+	limit := flags.Int("limit", 100, "maximum number of Codex threads to inspect")
+	output := flags.String("output", "", "portable bundle output directory")
+	includeRaw := flags.Bool("include-raw", false, "include the raw Codex rollout as optional evidence")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if flags.NArg() != 0 || *sessionID == "" {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff export --source codex --session-id ID [--cwd DIR] [--limit N] [--output DIR] [--include-raw]")
+		os.Exit(2)
+	}
+	sourceHarness, err := registry.ParseHarness(*sourceName)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "parse source harness: %v\n", err)
+		os.Exit(2)
+	}
+	if sourceHarness != model.AgentHarnessCodexDesktop {
+		fmt.Fprintln(os.Stderr, "export currently supports only Codex Desktop; use capture for a known Grok or Claude file")
+		os.Exit(2)
+	}
+	client, err := codex.NewClient()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve Codex client: %v\n", err)
+		os.Exit(1)
+	}
+	threads, err := client.ListThreads(context.Background(), *cwd, *limit)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "discover Codex sessions: %v\n", err)
+		os.Exit(1)
+	}
+	thread, err := codex.FindThread(threads, *sessionID)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "%v\n", err)
+		os.Exit(1)
+	}
+	if thread.Path == "" {
+		fmt.Fprintf(os.Stderr, "Codex session %q has no rollout path; export the session file with capture instead\n", *sessionID)
+		os.Exit(1)
+	}
+	sourceAdapter, err := registry.Source(model.AgentHarnessCodexDesktop)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve Codex source adapter: %v\n", err)
+		os.Exit(1)
+	}
+	source, items, err := sourceAdapter.Load(context.Background(), thread.Path)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "read Codex session: %v\n", err)
+		os.Exit(1)
+	}
+	if source.ID == "" {
+		source.ID = thread.SessionID
+		if source.ID == "" {
+			source.ID = thread.ID
+		}
+	}
+	if source.CWD == "" {
+		source.CWD = thread.CWD
+	}
+	if snapshot, snapshotErr := repository.Snapshot(context.Background(), source.CWD); snapshotErr == nil {
+		source.Repository = snapshot
+	}
+	if *output == "" {
+		now := time.Now().UTC().Format("20060102T150405Z")
+		*output = filepath.Join(".handoff", "bundles", source.ID, now)
+	}
+	manifest, err := capture.WritePortableBundle(*output, source, items, thread.Path, *includeRaw)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "write portable bundle: %v\n", err)
+		os.Exit(1)
+	}
+	data, err := json.MarshalIndent(map[string]any{"manifest": manifest, "thread": thread}, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "encode export result: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(string(data))
+}
+
 func runRestore(args []string) {
 	flags := flag.NewFlagSet("restore", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
@@ -650,6 +735,7 @@ func printUsage() {
 	fmt.Println("Usage:")
 	fmt.Println("  agent-handoff doctor")
 	fmt.Println("  agent-handoff discover")
+	fmt.Println("  agent-handoff export --source codex --session-id ID [--cwd DIR] [--output DIR] [--include-raw]")
 	fmt.Println("  agent-handoff inject [--cwd DIR] ITEMS_FILE_OR_BUNDLE")
 	fmt.Println("  agent-handoff import-grok [--cwd DIR] GROK_SESSION_DIR")
 	fmt.Println("  agent-handoff import-codex [--cwd DIR] CODEX_ROLLOUT_OR_BUNDLE")

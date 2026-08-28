@@ -51,6 +51,7 @@ Git 能保存代码、分支和提交，但不能完整保存“这个 Agent 为
 - `capture`：将 Codex、Grok 或 Claude 会话打包为 Portable Bundle v2。
 - `restore`：校验 v2 bundle，按能力选择 Codex native 或 prompt-file 恢复，并提供幂等、冲突保护和 dry-run。
 - `capabilities`：输出已注册方向的 JSON 或 Markdown 能力矩阵。
+- `export`：从 Codex Desktop 的 thread/session ID 自动发现 rollout，并导出 Portable Bundle v2。
 - `inject`：向新的 Codex Desktop thread 注入 bundle 或 items。
 
 当前 MVP 的上下文策略是“完整注入”。它优先保证信息不丢失，不做摘要、裁剪、去重和 token 优化。
@@ -73,6 +74,18 @@ go run ./cmd/agent-handoff capture \
 ```
 
 需要保留原始会话作为审计证据时显式添加 `--include-raw`。bundle 固定包含 `manifest.json`、`normalized-items.jsonl` 和 `checksums.txt`；恢复前会校验 schema、路径、符号链接、文件大小、SHA-256、统计和确定性的 `bundle_id`。
+
+如果只有 Codex Desktop 的会话 ID，不知道 rollout 文件路径，可以直接导出：
+
+```bash
+go run ./cmd/agent-handoff export \
+  --source codex \
+  --session-id <thread-or-session-id> \
+  --cwd /path/to/project \
+  --output .handoff/bundles/session-1
+```
+
+`export` 通过 Codex App Server 的 `thread/list` 查找会话，再读取其 rollout path；`--session-id` 同时接受 thread ID 和 session ID。当前只有 Codex Desktop 支持自动发现，Grok/Claude 仍使用已知目录或文件的 `capture`。
 
 恢复到 Codex：
 
@@ -218,6 +231,7 @@ skills/agent-handoff/SKILL.md
 - [x] 建立统一的 `SourceSession`、`NormalizedItem`、`TargetSession` 和 `HandoffManifest` 模型。
 - [x] 完成 Grok -> Codex 的文本、system、reasoning、tool call 和 tool result 暴力迁移；附件、图片和更细的错误记录仍待补齐。
 - [x] 增加 Codex -> Codex 的 capture、bundle 和 restore 命令（`capture-codex`、`import-codex` 和 `inject`）。
+- [x] 增加 Codex Desktop 会话发现与导出命令（`export --session-id`，按 thread/session ID 定位 rollout）。
 - [x] 增加 Claude Code session 的读取、规范化和 Codex 导入命令。
 - [ ] 增加 OpenCode session 的发现、读取和 Codex 导入（实现步骤已记录在 `docs/opencode-adapter.md`）。
 - [ ] 调研并接入其他主流 harness，例如 Gemini CLI、Cursor/Agent、Cline 等；没有稳定格式时保留原始文件并明确标记实验性。

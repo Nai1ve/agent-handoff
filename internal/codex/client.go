@@ -113,6 +113,22 @@ func (c Client) ListThreads(ctx context.Context, cwd string, limit int) ([]Threa
 	return result.Data, nil
 }
 
+// FindThread selects a listed Codex thread by either its thread ID or its
+// underlying session ID. The list call remains separate so callers can apply
+// their own cwd and limit policy before selecting a session to export.
+func FindThread(threads []Thread, id string) (Thread, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return Thread{}, errors.New("Codex session id is empty")
+	}
+	for _, thread := range threads {
+		if thread.ID == id || thread.SessionID == id {
+			return thread, nil
+		}
+	}
+	return Thread{}, fmt.Errorf("Codex session %q was not found", id)
+}
+
 // StartAndInject creates a new thread and appends all captured items to it.
 // This is intentionally a complete replay for the first MVP.
 func (c Client) StartAndInject(ctx context.Context, cwd string, items []json.RawMessage) (Thread, error) {

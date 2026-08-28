@@ -24,6 +24,19 @@ func TestThreadJSON(t *testing.T) {
 	}
 }
 
+func TestFindThreadByThreadOrSessionID(t *testing.T) {
+	threads := []Thread{{ID: "thread-1", SessionID: "session-1"}, {ID: "thread-2", SessionID: "session-2"}}
+	for _, id := range []string{"thread-1", "session-2"} {
+		thread, err := FindThread(threads, id)
+		if err != nil || thread.ID == "" {
+			t.Fatalf("find %q: thread=%+v err=%v", id, thread, err)
+		}
+	}
+	if _, err := FindThread(threads, "missing"); err == nil {
+		t.Fatal("expected missing thread error")
+	}
+}
+
 func TestThreadStartResultJSON(t *testing.T) {
 	data := []byte(`{"thread":{"id":"thread-1","sessionId":"session-1","cwd":"/tmp/project"}}`)
 

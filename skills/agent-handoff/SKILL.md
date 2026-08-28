@@ -67,6 +67,20 @@ go run ./cmd/agent-handoff restore --bundle .handoff/bundles/session-1 --target 
 
 使用 `go run ./cmd/agent-handoff capabilities --format markdown` 查看方向能力矩阵。OpenCode 当前只作为 prompt-file 目标注册，source/native 私有格式仍未实现。
 
+### Codex Desktop session export
+
+当只有 Codex Desktop 的 thread/session ID 时，先用 `export` 自动发现 rollout，再生成 v2 bundle：
+
+```bash
+go run ./cmd/agent-handoff export \
+  --source codex \
+  --session-id "$CODEX_SESSION_ID" \
+  --cwd "$SOURCE_PROJECT" \
+  --output "$BUNDLE_DIR"
+```
+
+`--session-id` 可以是 `thread/list` 返回的 `id` 或 `sessionId`。当前自动发现只覆盖 Codex Desktop；Grok/Claude 没有稳定的公开会话列表 API 时，继续把已知会话路径交给 `capture`。
+
 对于尚未实现的方向，先保留源 bundle，并报告缺少的适配器；不要直接复制目标 Agent 的内部数据库或私有会话文件。
 
 Codex 目标的命令会依次完成：
