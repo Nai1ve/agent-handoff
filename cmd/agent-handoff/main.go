@@ -50,6 +50,8 @@ func main() {
 		runCaptureCodex(os.Args[2:])
 	case "capture":
 		runCapture(os.Args[2:])
+	case "redact":
+		runRedact(os.Args[2:])
 	case "restore":
 		runRestore(os.Args[2:])
 	case "capabilities":
@@ -431,6 +433,55 @@ func runCapture(args []string) {
 	fmt.Println(string(data))
 }
 
+func runRedact(args []string) {
+	flags := flag.NewFlagSet("redact", flag.ContinueOnError)
+	flags.SetOutput(os.Stderr)
+	bundlePath := flags.String("bundle", "", "source Portable Bundle v2 directory")
+	output := flags.String("output", "", "redacted bundle output directory")
+	if err := flags.Parse(args); err != nil {
+		os.Exit(2)
+	}
+	if *bundlePath == "" || *output == "" || flags.NArg() != 0 {
+		fmt.Fprintln(os.Stderr, "usage: agent-handoff redact --bundle DIR --output DIR")
+		os.Exit(2)
+	}
+	sourceRoot, err := filepath.Abs(*bundlePath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve source bundle: %v\n", err)
+		os.Exit(1)
+	}
+	outputRoot, err := filepath.Abs(*output)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "resolve output bundle: %v\n", err)
+		os.Exit(1)
+	}
+	if sourceRoot == outputRoot {
+		fmt.Fprintln(os.Stderr, "redacted output must be different from source bundle")
+		os.Exit(2)
+	}
+	bundle, err := capture.LoadAndVerifyBundle(sourceRoot)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "verify source bundle: %v\n", err)
+		os.Exit(1)
+	}
+	items, redactions, err := capture.RedactItems(bundle.Items)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "redact bundle items: %v\n", err)
+		os.Exit(1)
+	}
+	manifest, err := capture.WritePortableBundle(outputRoot, bundle.Manifest.Source, items, "", false)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "write redacted bundle: %v\n", err)
+		os.Exit(1)
+	}
+	data, err := json.MarshalIndent(map[string]any{"manifest": manifest, "redactions": redactions}, "", "  ")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "encode redaction result: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println(string(data))
+}
+
 func runExport(args []string) {
 	flags := flag.NewFlagSet("export", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
@@ -500,6 +551,9 @@ func runExport(args []string) {
 		if source.ID == "" {
 			source.ID = thread.ID
 		}
+	}
+	if source.Name == "" {
+		source.Name = thread.Name
 	}
 	if source.CWD == "" {
 		source.CWD = thread.CWD
@@ -785,6 +839,7 @@ func printUsage() {
 	fmt.Println("  agent-handoff import-claude [--cwd DIR] CLAUDE_SESSION_JSONL")
 	fmt.Println("  agent-handoff capture-codex [--output DIR] CODEX_ROLLOUT_OR_BUNDLE")
 	fmt.Println("  agent-handoff capture --source codex|grok|claude [--output DIR] [--include-raw] INPUT")
+	fmt.Println("  agent-handoff redact --bundle DIR --output DIR")
 	fmt.Println("  agent-handoff restore --bundle DIR --target HARNESS --cwd DIR [options]")
 	fmt.Println("  agent-handoff capabilities [--source HARNESS] [--target HARNESS] [--format json|markdown]")
 	fmt.Println("  agent-handoff register-project --cwd DIR --thread-id THREAD_ID")

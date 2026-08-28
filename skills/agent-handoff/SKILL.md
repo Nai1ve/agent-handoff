@@ -90,6 +90,16 @@ go run ./cmd/agent-handoff export --session-name '产品系统开发' --cwd "$SO
 
 名称采用精确匹配且必须唯一；发现重名时不要猜测，改用 `--session-id`。
 
+提交 bundle 前先生成脱敏副本：
+
+```bash
+go run ./cmd/agent-handoff redact \
+  --bundle "$BUNDLE_DIR" \
+  --output "${BUNDLE_DIR}-redacted"
+```
+
+脱敏命令只输出新的 v2 bundle，不覆盖源 bundle，不复制 raw rollout；输出的替换数量只能作为辅助证据，提交前仍需人工检查。
+
 对于尚未实现的方向，先保留源 bundle，并报告缺少的适配器；不要直接复制目标 Agent 的内部数据库或私有会话文件。
 
 Codex 目标的命令会依次完成：

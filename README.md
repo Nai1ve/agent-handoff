@@ -49,6 +49,7 @@ Git 能保存代码、分支和提交，但不能完整保存“这个 Agent 为
 - `import-claude`：Claude Code session JSONL -> Codex Desktop。
 - `capture-codex`：生成可跨机器传输的 Codex bundle。
 - `capture`：将 Codex、Grok 或 Claude 会话打包为 Portable Bundle v2。
+- `redact`：读取并校验 v2 bundle，结构化脱敏后生成新的 bundle。
 - `restore`：校验 v2 bundle，按能力选择 Codex native 或 prompt-file 恢复，并提供幂等、冲突保护和 dry-run。
 - `capabilities`：输出已注册方向的 JSON 或 Markdown 能力矩阵。
 - `export`：从 Codex Desktop 的 thread/session ID 自动发现 rollout，并导出 Portable Bundle v2。
@@ -93,6 +94,16 @@ go run ./cmd/agent-handoff export --session-name '产品系统开发' --cwd /pat
 ```
 
 线程名称必须唯一；重名时命令会拒绝选择并提示使用 ID。当前只有 Codex Desktop 支持自动发现，Grok/Claude 仍使用已知目录或文件的 `capture`。
+
+提交会话 bundle 前可以生成脱敏副本（不会覆盖源 bundle，也不会复制 raw rollout）：
+
+```bash
+go run ./cmd/agent-handoff redact \
+  --bundle .handoff/bundles/session-1 \
+  --output .handoff/bundles/session-1-redacted
+```
+
+脱敏会递归处理 normalized item、工具参数和附件 JSON，清理私钥、API key、token、password、secret 等凭据模式，并保留非敏感上下文。命令输出实际替换数量；提交前仍应人工抽查。
 
 恢复到 Codex：
 
